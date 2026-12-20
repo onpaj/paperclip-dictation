@@ -99,3 +99,20 @@ test('manifest schema lists every Config key with the same defaults', () => {
   assert.deepEqual(schema.properties.language.enum, LANGUAGES);
   assert.deepEqual(schema.properties.shortcutMode.enum, ['auto', 'toggle', 'hold']);
 });
+
+// Paperclip compiles instanceConfigSchema with Ajv (strict) plus ajv-formats and its own
+// "secret-ref"; any other format makes saving the settings fail with a 500. Its settings
+// form shows a multi-line field for a string whose maxLength is above 200.
+const PAPERCLIP_FORMAT_HINTS = new Set(['date', 'time', 'date-time', 'duration', 'uri', 'email', 'uuid', 'secret-ref']);
+const PAPERCLIP_TEXTAREA_MIN_LENGTH = 200;
+
+test('manifest schema uses only formats Paperclip can validate', () => {
+  for (const [key, prop] of Object.entries(manifest.instanceConfigSchema.properties)) {
+    if (prop.format !== undefined) assert.ok(PAPERCLIP_FORMAT_HINTS.has(prop.format), `${key}: ${prop.format}`);
+  }
+});
+
+test('term list is a multi-line field in the Paperclip settings form', () => {
+  const { terms } = manifest.instanceConfigSchema.properties;
+  assert.ok(terms.maxLength > PAPERCLIP_TEXTAREA_MIN_LENGTH);
+});
