@@ -67,17 +67,19 @@ export class SessionManager {
   }
 
   /**
-   * Waits up to ACTION_WAIT_MS for chunks 0..chunks-1 and all their phrases.
+   * Waits for chunks 0..chunks-1 and all their phrases, at most ACTION_WAIT_MS
+   * from the call, the wait for the session to open included.
    * With `done: false` the caller calls again; with `done: true` the session is gone.
    * @param {{ sessionId: string, chunks: number }} params
    * @returns {Promise<FinishResult>}
    */
   async finish({ sessionId, chunks }) {
+    const deadline = this.#now() + ACTION_WAIT_MS;
     const session = await this.#find(sessionId);
     session.lastCall = this.#now();
     const done = await Promise.race([
       session.complete(chunks).then(() => true),
-      this.#wait(ACTION_WAIT_MS).then(() => false),
+      this.#wait(Math.max(0, deadline - this.#now())).then(() => false),
     ]);
     const phrases = session.takeFinished();
     session.lastCall = this.#now();

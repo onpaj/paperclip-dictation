@@ -161,6 +161,51 @@ test('finish returns done: false after ACTION_WAIT_MS and a second finish comple
   assert.deepEqual(await second, { phrases: [{ index: 1, text: 'dva' }], done: true });
 });
 
+test('finish counts the time spent waiting for the session to open against ACTION_WAIT_MS', async () => {
+  const waits = [];
+  const wait = (ms) => {
+    const timer = deferred();
+    waits.push({ ms, ...timer });
+    return timer.promise;
+  };
+  const opening = deferred();
+  const recognizer = fakeRecognizer({ createVad: () => opening.promise });
+  const { manager, clock } = setup({ recognizer, wait });
+
+  const feeding = manager.feed({ sessionId: 's', seq: 0, audio: TWO_PHRASES[0] });
+  const finishing = manager.finish({ sessionId: 's', chunks: 2 });
+  await flush();
+  clock.now += 5_000;
+  opening.resolve(await fakeRecognizer().createVad());
+  await feeding;
+  await flush();
+
+  assert.deepEqual(waits.map(({ ms }) => ms), [ACTION_WAIT_MS - 5_000]);
+  waits[0].resolve();
+  assert.deepEqual(await finishing, { phrases: [], done: false });
+});
+
+test('finish waits no more once the deadline has passed', async () => {
+  const waits = [];
+  const wait = (ms) => {
+    waits.push(ms);
+    return ms <= 0 ? Promise.resolve() : new Promise(() => {});
+  };
+  const opening = deferred();
+  const recognizer = fakeRecognizer({ createVad: () => opening.promise });
+  const { manager, clock } = setup({ recognizer, wait });
+
+  const feeding = manager.feed({ sessionId: 's', seq: 0, audio: TWO_PHRASES[0] });
+  const finishing = manager.finish({ sessionId: 's', chunks: 2 });
+  await flush();
+  clock.now += ACTION_WAIT_MS + 1;
+  opening.resolve(await fakeRecognizer().createVad());
+  await feeding;
+
+  assert.deepEqual(await finishing, { phrases: [], done: false });
+  assert.deepEqual(waits, [0]);
+});
+
 test('reports model-downloading while models are not ready', async () => {
   const recognizer = fakeRecognizer({
     createVad: async () => {

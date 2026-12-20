@@ -100,6 +100,30 @@ test('status returns the model status', async () => {
   assert.deepEqual(await handlers.status({}), { state: 'downloading', percent: 42 });
 });
 
+test('status returns only state and percent, never the raw error message', async () => {
+  const { handlers } = setup({ status: { state: 'error', percent: 12, message: 'Hash mismatch for /home/x/p.gguf' } });
+  assert.deepEqual(await handlers.status({}), { state: 'error', percent: 12 });
+});
+
+test('the config is read on settings, status and the seq 0 feed only', async () => {
+  let reads = 0;
+  const { handlers } = setup({
+    config: async () => {
+      reads += 1;
+      return {};
+    },
+  });
+  await handlers.feed(validFeed({ seq: 1 }));
+  await handlers.finish({ sessionId: 's-1', chunks: 2 });
+  await handlers.cancel({ sessionId: 's-1' });
+  await handlers.feed(validFeed({ seq: -1 }));
+  assert.equal(reads, 0);
+  await handlers.settings({});
+  await handlers.status({});
+  await handlers.feed(validFeed({ seq: 0 }));
+  assert.equal(reads, 3);
+});
+
 test('feed passes valid params to the sessions and returns their answer', async () => {
   const { handlers, sessionCalls } = setup();
   const result = await handlers.feed(validFeed({ seq: 3 }));

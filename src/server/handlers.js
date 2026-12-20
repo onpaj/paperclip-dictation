@@ -1,6 +1,7 @@
 /**
  * The worker's action handlers: settings, status, feed, finish and cancel.
- * They validate params, refresh the cached config, and turn errors into
+ * They validate params, refresh the cached config (on settings, status and the
+ * seq 0 feed; other calls use the cached one), and turn errors into
  * `{ error: code }` answers. Logs carry codes and messages, never audio or text.
  */
 import { clientSettings, resolveConfig } from './config.js';
@@ -95,18 +96,19 @@ export function createHandlers({ config, models, keeper, sessions, logger }) {
   };
 
   /**
-   * Wraps a handler body: refresh config, validate, run, map errors.
+   * Wraps a handler body: validate, refresh config when asked, run, map errors.
    * @param {string} action
    * @param {(params: any) => Promise<object> | object} run
+   * @param {(params: any) => boolean} [shouldRefresh] whether this call reads the host config again
    */
-  const handler = (action, run) => async (params) => {
-    await config.refresh();
+  const handler = (action, run, shouldRefresh = () => false) => async (params) => {
     const validate = VALIDATORS[action];
     const checked = validate ? validate(params) : params;
     if (validate && checked === null) {
       logger.warn('dictation action rejected', { action, code: 'bad-request' });
       return { ...BAD_REQUEST };
     }
+    if (shouldRefresh(checked)) await config.refresh();
     try {
       return await run(checked);
     } catch (error) {
@@ -114,16 +116,27 @@ export function createHandlers({ config, models, keeper, sessions, logger }) {
     }
   };
 
+  const always = () => true;
+
   return {
-    settings: handler('settings', () => clientSettings(config.current())),
-    status: handler('status', () => {
-      keeper.retryIfFailed();
-      return models.status;
-    }),
-    feed: handler('feed', (params) => {
-      keeper.retryIfFailed();
-      return sessions.feed(params);
-    }),
+    settings: handler('settings', () => clientSettings(config.current()), always),
+    status: handler(
+      'status',
+      () => {
+        keeper.retryIfFailed();
+        const { state, percent } = models.status;
+        return { state, percent };
+      },
+      always,
+    ),
+    feed: handler(
+      'feed',
+      (params) => {
+        keeper.retryIfFailed();
+        return sessions.feed(params);
+      },
+      (params) => params.seq === 0,
+    ),
     finish: handler('finish', (params) => sessions.finish(params)),
     cancel: handler('cancel', (params) => {
       sessions.cancel(params);
