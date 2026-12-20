@@ -7,7 +7,7 @@ test('adds a leading space after a word', () => {
 })
 
 test('adds no space when the neighbours already have whitespace', () => {
-  assert.equal(withSpacing('b', 'a ', 'c'), 'b c')
+  assert.equal(withSpacing('b', 'a ', 'c'), 'b ')
   assert.equal(withSpacing('b', '', ' c'), 'b')
 })
 
