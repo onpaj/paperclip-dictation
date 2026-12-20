@@ -1,12 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  SessionManager,
-  SESSION_IDLE_MS,
-  MAX_SESSION_SECONDS,
-  MAX_SESSION_GRACE_SECONDS,
-  ACTION_WAIT_MS,
-} from '../src/server/sessions.js';
+import { SESSION_IDLE_MS, ACTION_WAIT_MS } from '../src/server/sessions.js';
 import { DictationError } from '../src/shared/errors.js';
 import {
   RATE,
@@ -14,42 +8,10 @@ import {
   deferred,
   flush,
   fakeRecognizer,
-  fakeLogger,
   chunksOf,
   speechSamples,
 } from './helpers/session-fakes.js';
-
-/** Two phrases: speech 1 s, pause 1 s, speech 1 s, pause 1 s. */
-const TWO_PHRASES = chunksOf([
-  [true, 1],
-  [false, 1],
-  [true, 1],
-  [false, 1],
-]);
-
-/** Without a timeout: finish waits until it completes, a chunk without its seq 0 gives up at once. */
-const noTimeout = (ms) => (ms === ACTION_WAIT_MS ? new Promise(() => {}) : Promise.resolve());
-
-function setup({ recognizer = fakeRecognizer(), wait = noTimeout, clock = { now: 0 } } = {}) {
-  const logger = fakeLogger();
-  const manager = new SessionManager({
-    recognizer,
-    textPipeline: () => (text) => text.replace('um ', ''),
-    now: () => clock.now,
-    logger,
-    wait,
-  });
-  return { manager, recognizer, logger, clock };
-}
-
-async function feedAll(manager, sessionId, chunks, from = 0) {
-  const phrases = [];
-  for (let seq = from; seq < chunks.length; seq += 1) {
-    const result = await manager.feed({ sessionId, seq, audio: chunks[seq] });
-    phrases.push(...result.phrases);
-  }
-  return phrases;
-}
+import { TWO_PHRASES, feedAll, setup } from './helpers/session-manager.js';
 
 test('delivers phrases in index order across feeds', async () => {
   const { manager, recognizer } = setup();
@@ -161,51 +123,6 @@ test('finish returns done: false after ACTION_WAIT_MS and a second finish comple
   assert.deepEqual(await second, { phrases: [{ index: 1, text: 'dva' }], done: true });
 });
 
-test('finish counts the time spent waiting for the session to open against ACTION_WAIT_MS', async () => {
-  const waits = [];
-  const wait = (ms) => {
-    const timer = deferred();
-    waits.push({ ms, ...timer });
-    return timer.promise;
-  };
-  const opening = deferred();
-  const recognizer = fakeRecognizer({ createVad: () => opening.promise });
-  const { manager, clock } = setup({ recognizer, wait });
-
-  const feeding = manager.feed({ sessionId: 's', seq: 0, audio: TWO_PHRASES[0] });
-  const finishing = manager.finish({ sessionId: 's', chunks: 2 });
-  await flush();
-  clock.now += 5_000;
-  opening.resolve(await fakeRecognizer().createVad());
-  await feeding;
-  await flush();
-
-  assert.deepEqual(waits.map(({ ms }) => ms), [ACTION_WAIT_MS - 5_000]);
-  waits[0].resolve();
-  assert.deepEqual(await finishing, { phrases: [], done: false });
-});
-
-test('finish waits no more once the deadline has passed', async () => {
-  const waits = [];
-  const wait = (ms) => {
-    waits.push(ms);
-    return ms <= 0 ? Promise.resolve() : new Promise(() => {});
-  };
-  const opening = deferred();
-  const recognizer = fakeRecognizer({ createVad: () => opening.promise });
-  const { manager, clock } = setup({ recognizer, wait });
-
-  const feeding = manager.feed({ sessionId: 's', seq: 0, audio: TWO_PHRASES[0] });
-  const finishing = manager.finish({ sessionId: 's', chunks: 2 });
-  await flush();
-  clock.now += ACTION_WAIT_MS + 1;
-  opening.resolve(await fakeRecognizer().createVad());
-  await feeding;
-
-  assert.deepEqual(await finishing, { phrases: [], done: false });
-  assert.deepEqual(waits, [0]);
-});
-
 test('reports model-downloading while models are not ready', async () => {
   const recognizer = fakeRecognizer({
     createVad: async () => {
@@ -251,43 +168,6 @@ test('drops idle sessions on sweep', async () => {
     recognizer.vads.map((vad) => vad.disposed),
     [true, false],
   );
-});
-
-async function feedFullLength(manager, silence) {
-  const chunkCount = MAX_SESSION_SECONDS * 2;
-  for (let seq = 0; seq < chunkCount; seq += 1) {
-    await manager.feed({ sessionId: 's', seq, audio: silence });
-  }
-  return chunkCount;
-}
-
-test('throws too-long clearly past 600 s of audio', async () => {
-  const { manager } = setup({ recognizer: fakeRecognizer({ auto: true }) });
-  const [silence] = chunksOf([[false, 0.5]]);
-  const chunkCount = await feedFullLength(manager, silence);
-  const graceChunks = MAX_SESSION_GRACE_SECONDS * 2;
-
-  for (let extra = 0; extra < graceChunks; extra += 1) {
-    await manager.feed({ sessionId: 's', seq: chunkCount + extra, audio: silence });
-  }
-
-  await assert.rejects(manager.feed({ sessionId: 's', seq: chunkCount + graceChunks, audio: silence }), {
-    code: 'too-long',
-  });
-});
-
-test('a partial last chunk just past 600 s is trimmed and the session finishes', async () => {
-  const { manager, recognizer } = setup({ recognizer: fakeRecognizer({ auto: true }) });
-  const [silence] = chunksOf([[false, 0.5]]);
-  const [partial] = chunksOf([[true, 0.25]]);
-  const chunkCount = await feedFullLength(manager, silence);
-
-  await manager.feed({ sessionId: 's', seq: chunkCount, audio: partial });
-  const done = await manager.finish({ sessionId: 's', chunks: chunkCount + 1 });
-
-  assert.equal(done.done, true);
-  const decoded = recognizer.calls.reduce((sum, call) => sum + call.pcm.length, 0);
-  assert.ok(decoded <= MAX_SESSION_SECONDS * RATE, `decoded ${decoded} samples`);
 });
 
 test('a failed decode yields an empty failed phrase and later phrases still arrive', async () => {
@@ -354,33 +234,4 @@ test('cancel drops queued phrases and the session', async () => {
   await assert.rejects(manager.finish({ sessionId: 's', chunks: TWO_PHRASES.length }), {
     code: 'unknown-session',
   });
-});
-
-test('a VAD stream whose dispose throws is logged on close, with no unhandled rejection', async () => {
-  const unhandled = [];
-  const onUnhandled = (reason) => unhandled.push(reason);
-  process.on('unhandledRejection', onUnhandled);
-  try {
-    const vad = {
-      streamFeed: async () => ({ probs: [] }),
-      streamFlush: async () => ({ probs: [] }),
-      dispose() {
-        throw new Error('native dispose failed');
-      },
-    };
-    const recognizer = fakeRecognizer({ createVad: async () => ({ vad, frameSamples: FRAME }) });
-    const { manager, logger } = setup({ recognizer });
-    await manager.feed({ sessionId: 's', seq: 0, audio: TWO_PHRASES[0] });
-
-    manager.cancel({ sessionId: 's' });
-    for (let i = 0; i < 5; i += 1) await flush();
-
-    assert.deepEqual(unhandled, []);
-    assert.deepEqual(
-      logger.entries.filter((entry) => entry.meta?.code === 'dispose-failed').map((entry) => entry.meta),
-      [{ code: 'dispose-failed' }],
-    );
-  } finally {
-    process.off('unhandledRejection', onUnhandled);
-  }
 });
