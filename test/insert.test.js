@@ -42,3 +42,19 @@ test('isTextField rejects other inputs and non-elements', () => {
   assert.equal(isTextField(el('BUTTON')), false)
   assert.equal(isTextField(null), false)
 })
+
+test('FieldTarget.insert returns false when the field left the DOM', async () => {
+  const { FieldTarget } = await import('../src/ui/insert.js')
+  const field = { tagName: 'TEXTAREA', value: 'abc', selectionEnd: 3, isConnected: true }
+  const target = new FieldTarget(field)
+  field.isConnected = false
+  assert.equal(target.insert('x'), false)
+  assert.equal(field.value, 'abc')
+})
+
+test('TEXT_FIELD_SELECTOR covers the elements isTextField accepts', async () => {
+  const { TEXT_FIELD_SELECTOR } = await import('../src/ui/insert.js')
+  for (const part of ['textarea', 'input', '[contenteditable="true"]']) {
+    assert.ok(TEXT_FIELD_SELECTOR.includes(part))
+  }
+})

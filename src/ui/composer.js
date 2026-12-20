@@ -1,3 +1,5 @@
+import { TEXT_FIELD_SELECTOR, isTextField } from './insert.js'
+
 // Adds a dictation mic button next to the composer "+" buttons of Paperclip.
 
 const ANCHOR_SELECTOR = [
@@ -6,7 +8,6 @@ const ANCHOR_SELECTOR = [
   'button[aria-label="Attach files"]',
 ].join(',')
 
-const FIELD_SELECTOR = 'textarea, input[type="text"], input[type="search"], [contenteditable="true"]'
 const MIC_MARKER = 'data-dictation-mic'
 const SVG_NS = 'http://www.w3.org/2000/svg'
 const RECORDING_COLOR = '#dc2626'
@@ -49,7 +50,7 @@ export function setButtonState(button, state) {
 /** @param {Element} anchor @returns {Element | null} first text field in the nearest ancestor that has one */
 export function findFieldFor(anchor) {
   for (let node = anchor.parentElement; node; node = node.parentElement) {
-    const field = node.querySelector(FIELD_SELECTOR)
+    const field = [...node.querySelectorAll(TEXT_FIELD_SELECTOR)].find(isTextField)
     if (field) return field
   }
   return null
@@ -64,11 +65,14 @@ function addMicButton(document, anchor, onPress) {
   button.setAttribute(MIC_MARKER, '')
   button.append(createMicIcon(document))
   setButtonState(button, 'idle')
+  // Keep the caret in the field: pressing the button must not take focus away.
+  button.addEventListener('mousedown', (event) => event.preventDefault())
   button.addEventListener('click', () => {
     const field = findFieldFor(anchor)
     if (field) onPress(field, button)
   })
   anchor.after(button)
+  return button
 }
 
 /**
@@ -77,10 +81,17 @@ function addMicButton(document, anchor, onPress) {
  * @returns {() => void} detaches the observer and removes the buttons
  */
 export function attachComposerButtons(document, { onPress }) {
+  const micByAnchor = new WeakMap()
+  const micByField = new WeakMap()
+  const hasLiveMic = (map, key) => map.get(key)?.isConnected === true
   const scan = () => {
     for (const anchor of document.querySelectorAll(ANCHOR_SELECTOR)) {
-      if (anchor.nextElementSibling?.hasAttribute(MIC_MARKER)) continue
-      addMicButton(document, anchor, onPress)
+      if (hasLiveMic(micByAnchor, anchor)) continue
+      const field = findFieldFor(anchor)
+      if (field && hasLiveMic(micByField, field)) continue
+      const button = addMicButton(document, anchor, onPress)
+      micByAnchor.set(anchor, button)
+      if (field) micByField.set(field, button)
     }
   }
   scan()

@@ -14,6 +14,9 @@ export function withSpacing(text, before, after) {
   return `${needsLead ? ' ' : ''}${text}${needsTrail ? ' ' : ''}`
 }
 
+/** Selector matching the elements isTextField accepts (typeless inputs are filtered by isTextField). */
+export const TEXT_FIELD_SELECTOR = 'textarea, input, [contenteditable="true"]'
+
 /** @param {any} node @returns {boolean} */
 export function isTextField(node) {
   if (!node || typeof node.tagName !== 'string') return false
@@ -41,14 +44,17 @@ export class FieldTarget {
   /**
    * Inserts a phrase at this target's own insertion point, with spacing.
    * @param {string} text
-   * @returns {boolean} false when the field is no longer in the DOM (nothing was
-   *   inserted and the caller should stop and tell the user); true otherwise
+   * @returns {boolean} false when the text was not inserted (the field is no longer
+   *   in the DOM, or a rich editor refused the insertion or could not be focused), so
+   *   the caller should stop and tell the user; true when it was inserted
    */
   insert(text) {
     if (!this.field.isConnected) return false
-    if (isFormControl(this.field)) this.#insertIntoControl(text)
-    else this.#insertIntoEditable(text)
-    return true
+    if (isFormControl(this.field)) {
+      this.#insertIntoControl(text)
+      return true
+    }
+    return this.#insertIntoEditable(text)
   }
 
   #insertIntoControl(text) {
@@ -94,12 +100,14 @@ export class FieldTarget {
     const previouslyFocused = doc.activeElement
     const { before, after } = this.#textAround()
     this.field.focus()
+    if (!this.field.contains(doc.activeElement)) return false
     const selection = doc.getSelection()
     selection?.removeAllRanges()
     selection?.addRange(this.range)
-    doc.execCommand('insertText', false, withSpacing(text, before, after))
+    const isInserted = doc.execCommand('insertText', false, withSpacing(text, before, after))
     if (selection && selection.rangeCount > 0) this.range = selection.getRangeAt(0).cloneRange()
     const shouldRestoreFocus = previouslyFocused && previouslyFocused !== this.field && previouslyFocused.isConnected
     if (shouldRestoreFocus && typeof previouslyFocused.focus === 'function') previouslyFocused.focus()
+    return isInserted
   }
 }
