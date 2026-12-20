@@ -85,15 +85,39 @@ test('downloads, verifies and returns paths', async () => {
   });
 });
 
-test('reports increasing percent while downloading', async () => {
+test('percent counts bytes over both files, never decreases and stays below 100 until the end', async () => {
   await withDir(async (dir) => {
-    const store = new ModelStore({ dir, fetch: makeFetch(serve()).fetch, files: makeFiles() });
-    const seen = [];
-    const p = store.ensure();
-    seen.push(store.status.percent);
-    await p;
-    assert.ok(seen[0] <= 100);
-    assert.equal(store.status.percent, 100);
+    const bodies = { parakeet: Buffer.alloc(90, 1), vad: Buffer.alloc(10, 2) };
+    const files = makeFiles(bodies);
+    const chunkSizes = { 'https://example.test/p': 30, 'https://example.test/v': 5 };
+    const served = { 'https://example.test/p': bodies.parakeet, 'https://example.test/v': bodies.vad };
+    const samples = [];
+    let store;
+    const fetch = async (url) => {
+      const body = served[url];
+      const step = chunkSizes[url];
+      let offset = 0;
+      const stream = new ReadableStream({
+        async pull(controller) {
+          // let the consumer finish processing the previous chunk before sampling
+          await new Promise((resolve) => setImmediate(resolve));
+          samples.push(store.status.percent);
+          if (offset >= body.length) return controller.close();
+          controller.enqueue(body.subarray(offset, offset + step));
+          offset += step;
+        },
+      });
+      return new Response(stream, { status: 200 });
+    };
+    store = new ModelStore({ dir, fetch, files });
+    await store.ensure();
+
+    // parakeet: 0, 30, 60, then the close pull sees 90 (its share of 100 bytes);
+    // vad: 90, 95, then the close pull reads 100 capped to 99 until verification
+    assert.deepEqual(samples, [0, 30, 60, 90, 90, 95, 99]);
+    for (let i = 1; i < samples.length; i++) assert.ok(samples[i] >= samples[i - 1]);
+    assert.ok(samples.every((v) => v < 100));
+    assert.deepEqual(store.status, { state: 'ready', percent: 100 });
   });
 });
 
