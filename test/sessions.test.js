@@ -310,3 +310,32 @@ test('cancel drops queued phrases and the session', async () => {
     code: 'unknown-session',
   });
 });
+
+test('a VAD stream whose dispose throws is logged on close, with no unhandled rejection', async () => {
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  try {
+    const vad = {
+      streamFeed: async () => ({ probs: [] }),
+      streamFlush: async () => ({ probs: [] }),
+      dispose() {
+        throw new Error('native dispose failed');
+      },
+    };
+    const recognizer = fakeRecognizer({ createVad: async () => ({ vad, frameSamples: FRAME }) });
+    const { manager, logger } = setup({ recognizer });
+    await manager.feed({ sessionId: 's', seq: 0, audio: TWO_PHRASES[0] });
+
+    manager.cancel({ sessionId: 's' });
+    for (let i = 0; i < 5; i += 1) await flush();
+
+    assert.deepEqual(unhandled, []);
+    assert.deepEqual(
+      logger.entries.filter((entry) => entry.meta?.code === 'dispose-failed').map((entry) => entry.meta),
+      [{ code: 'dispose-failed' }],
+    );
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+});

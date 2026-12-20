@@ -5,6 +5,7 @@
 import { PhraseSegmenter } from './segmenter.js';
 import { SAMPLE_RATE } from '../shared/pcm.js';
 import { DictationError } from '../shared/errors.js';
+import { disposeSafely } from './dispose.js';
 
 export const MAX_SESSION_SECONDS = 600;
 /** Audio past the limit that is trimmed instead of refused: the browser's partial last chunk. */
@@ -109,7 +110,7 @@ export class DictationSession {
     this.#isClosed = true;
     this.#abort.abort();
     this.#early.clear();
-    this.#work.finally(() => this.#vad.dispose());
+    this.#work.finally(() => disposeSafely(this.#vad, this.#deps.logger));
   }
 
   async #runCompletion(chunks) {

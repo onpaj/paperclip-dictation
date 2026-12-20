@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { Recognizer } from '../src/server/recognizer.js';
 import { ModelStore } from '../src/server/models.js';
 import { resolveConfig } from '../src/server/config.js';
-import { deferred, flush } from './helpers/session-fakes.js';
+import { deferred, fakeLogger, flush } from './helpers/session-fakes.js';
 
 const MINUTE = 60_000;
 const PATHS = { parakeet: '/models/parakeet.gguf', vad: '/models/vad.gguf' };
@@ -15,36 +15,43 @@ function readyModels(state = 'ready') {
 }
 
 /** A fake transcribe-cpp: each ASR run waits for the test to answer it. */
-function fakeLoad() {
+function fakeLoad({ failingDispose = false } = {}) {
   const runs = [];
   const loads = [];
   const disposed = [];
+  const dispose = (name) => () => {
+    disposed.push(name);
+    if (failingDispose) throw new Error(`native dispose of ${name} failed`);
+  };
   const load = async (path, options) => {
     loads.push({ path, options });
     const name = path === PATHS.vad ? 'vad' : 'asr';
     return {
       vadInfo: { frameSamples: 512 },
-      createVadSession: () => ({ streamFeed: async () => ({ probs: [] }), dispose: () => disposed.push('vad-session') }),
+      createVadSession: () => ({ streamFeed: async () => ({ probs: [] }), dispose: dispose('vad-session') }),
       createSession: (sessionOptions) => ({
         run: (pcm, runOptions) => {
           const answer = deferred();
           runs.push({ pcm, sessionOptions, runOptions, ...answer });
           return answer.promise;
         },
-        dispose: () => disposed.push('asr-session'),
+        dispose: dispose('asr-session'),
       }),
-      dispose: () => disposed.push(name),
+      dispose: dispose(name),
     };
   };
   return { load, runs, loads, disposed };
 }
 
-function makeRecognizer({ config = {}, models = readyModels() } = {}) {
-  const fake = fakeLoad();
+function makeRecognizer({ config = {}, models = readyModels(), failingDispose = false } = {}) {
+  const fake = fakeLoad({ failingDispose });
   const settings = { current: resolveConfig(config) };
-  const recognizer = new Recognizer({ models, config: () => settings.current, load: fake.load });
-  return { recognizer, settings, ...fake };
+  const logger = fakeLogger();
+  const recognizer = new Recognizer({ models, config: () => settings.current, load: fake.load, logger });
+  return { recognizer, settings, logger, ...fake };
 }
+
+const disposeFailures = (logger) => logger.entries.filter((entry) => entry.meta?.code === 'dispose-failed');
 
 afterEach(() => mock.timers.reset());
 
@@ -136,6 +143,43 @@ test('keeps the models while a VAD session is open', async () => {
   assert.deepEqual(disposed, ['vad-session']);
   mock.timers.tick(MINUTE);
   assert.deepEqual(disposed, ['vad-session', 'vad']);
+});
+
+test('a VAD session whose dispose throws still releases its hold, and the models unload', async () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { recognizer, disposed, logger } = makeRecognizer({ config: { keepLoadedMinutes: 1 }, failingDispose: true });
+
+  const { vad } = await recognizer.createVad();
+  assert.doesNotThrow(() => vad.dispose());
+  assert.deepEqual(disposed, ['vad-session']);
+  assert.doesNotThrow(() => mock.timers.tick(MINUTE));
+
+  assert.deepEqual(disposed, ['vad-session', 'vad']);
+  assert.equal(disposeFailures(logger).length, 2);
+  assert.ok(!JSON.stringify(logger.entries).includes('native dispose'), 'codes only');
+});
+
+test('the idle unload never throws when a native dispose does, and the next call loads again', async () => {
+  mock.timers.enable({ apis: ['setTimeout', 'Date'] });
+  const { recognizer, runs, loads, disposed, logger } = makeRecognizer({
+    config: { keepLoadedMinutes: 1 },
+    failingDispose: true,
+  });
+
+  const first = recognizer.transcribe(new Float32Array(1));
+  await flush();
+  runs[0].resolve({ text: 'a' });
+  await first;
+  assert.doesNotThrow(() => mock.timers.tick(MINUTE));
+  assert.deepEqual(disposed, ['asr-session', 'asr']);
+  assert.equal(disposeFailures(logger).length, 2);
+
+  const second = recognizer.transcribe(new Float32Array(1));
+  await flush();
+  runs[1].resolve({ text: 'b' });
+  assert.equal(await second, 'b');
+  assert.equal(loads.length, 2);
+  assert.doesNotThrow(() => recognizer.dispose());
 });
 
 test('reloads after a threads change', async () => {

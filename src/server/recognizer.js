@@ -5,10 +5,12 @@
  */
 import { TranscribeModel } from 'transcribe-cpp';
 import { DictationError } from '../shared/errors.js';
+import { disposeSafely } from './dispose.js';
 
 const MS_PER_MINUTE = 60_000;
 const VAD_SESSION_THREADS = 1;
 const AUTO_LANGUAGE = 'auto';
+const SILENT_LOGGER = Object.freeze({ warn() {} });
 
 /** @typedef {import('./config.js').Config} Config */
 /** @typedef {import('./models.js').ModelStore} ModelStore */
@@ -24,6 +26,7 @@ export class Recognizer {
   #config;
   #load;
   #now;
+  #logger;
 
   /** @type {Promise<{ parakeet: string, vad: string }> | null} */
   #paths = null;
@@ -46,13 +49,17 @@ export class Recognizer {
    *   config: () => Config,
    *   load?: (path: string, options?: object) => Promise<any>,
    *   now?: () => number,
+   *   logger?: import('./dispose.js').WarnLogger,
    * }} options
    */
-  constructor({ models, config, load = (path, options) => TranscribeModel.load(path, options), now = Date.now }) {
+  constructor({
+    models, config, load = (path, options) => TranscribeModel.load(path, options), now = Date.now, logger = SILENT_LOGGER,
+  }) {
     this.#models = models;
     this.#config = config;
     this.#load = load;
     this.#now = now;
+    this.#logger = logger;
   }
 
   /**
@@ -112,7 +119,7 @@ export class Recognizer {
     try {
       this.#asr = { model, session: model.createSession({ nThreads: threads }), threads };
     } catch (error) {
-      model.dispose();
+      disposeSafely(model, this.#logger);
       throw error;
     }
     return this.#asr;
@@ -157,8 +164,11 @@ export class Recognizer {
       dispose: () => {
         if (!isOpen) return;
         isOpen = false;
-        session.dispose();
-        this.#release();
+        try {
+          disposeSafely(session, this.#logger);
+        } finally {
+          this.#release();
+        }
       },
     };
   }
@@ -201,14 +211,14 @@ export class Recognizer {
     const vadModel = this.#vadLoaded;
     this.#vadModel = null;
     this.#vadLoaded = null;
-    vadModel?.dispose();
+    disposeSafely(vadModel, this.#logger);
   }
 
   #unloadAsr() {
     if (!this.#asr) return;
     const { model, session } = this.#asr;
     this.#asr = null;
-    session.dispose();
-    model.dispose();
+    disposeSafely(session, this.#logger);
+    disposeSafely(model, this.#logger);
   }
 }

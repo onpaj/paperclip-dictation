@@ -38,7 +38,7 @@ function startServices(ctx) {
   const models = new ModelStore({ dir: defaultModelsDir() });
   const keeper = createModelKeeper({ models, logger: ctx.logger });
   keeper.ensure();
-  const recognizer = new Recognizer({ models, config: config.current });
+  const recognizer = new Recognizer({ models, config: config.current, logger: ctx.logger });
   const sessions = new SessionManager({ recognizer, textPipeline: textPipelineFor(config.current), logger: ctx.logger });
   return { config, models, keeper, recognizer, sessions };
 }
