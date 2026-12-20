@@ -86,7 +86,7 @@ Escape cancels the recording. Nothing more is inserted, and the audio on the ser
 One entry per line. Empty lines and lines that start with `#` are ignored.
 
 - `wrong words => Right`: replaces the words the model wrote with the text on the right. Matching ignores capitals.
-- A single term on its own line: fixes the capitals of every word that starts with it. For example `Paperclip` also fixes `paperclipu` to `Paperclipu`.
+- A single term on its own line: fixes its capitals. A term of 4 or more characters with a lowercase letter also fixes every word that starts with it, so `Paperclip` fixes `paperclipu` to `Paperclipu`. Shorter terms and abbreviations such as `PR` or `NATO` match whole words only, so `PR` leaves `protože` alone.
 
 Example:
 

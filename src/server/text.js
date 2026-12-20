@@ -57,14 +57,24 @@ function removeFillerWords(text) {
   return result.charAt(0).toLocaleUpperCase() + result.slice(1);
 }
 
+/** Shorter casing terms, or ones without a lowercase letter ("PR", "NATO"), match whole words only. */
+const MIN_PREFIX_TERM_LENGTH = 4;
+
+/**
+ * A casing term may match the start of a longer word, so Czech endings keep the fix
+ * ("paperclipu" → "Paperclipu"), when it is long and not an abbreviation.
+ * @param {Term} term
+ */
+const matchesPrefix = (term) =>
+  term.from === null && [...term.to].length >= MIN_PREFIX_TERM_LENGTH && /\p{Ll}/u.test(term.to);
+
 /**
  * @param {Term} term
  * @returns {{ pattern: RegExp, to: string }}
  */
 function compileRule(term) {
-  const isPhrase = term.from !== null;
-  const source = escapeRegExp(isPhrase ? term.from : term.to);
-  const end = isPhrase ? WORD_END : '';
+  const source = escapeRegExp(term.from ?? term.to);
+  const end = matchesPrefix(term) ? '' : WORD_END;
   return { pattern: new RegExp(`${WORD_START}${source}${end}`, 'giu'), to: term.to };
 }
 

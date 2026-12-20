@@ -28,6 +28,19 @@ test('fixes the capitalisation of a single term', () => {
   assert.equal(clean('do paperclipu', { source: 'Paperclip' }), 'do Paperclipu');
 });
 
+test('short or all-capital terms match whole words only', () => {
+  const source = 'PR\nAI';
+  assert.equal(clean('protože air', { source }), 'protože air');
+  assert.equal(clean('pr review a ai', { source }), 'PR review a AI');
+  assert.equal(clean('PR review', { source }), 'PR review');
+  assert.equal(clean('nato natos', { source: 'NATO' }), 'NATO natos');
+});
+
+test('terms of 4 or more characters with a lowercase letter still fix Czech endings', () => {
+  assert.equal(clean('v paperclipu a paperclip', { source: 'Paperclip' }), 'v Paperclipu a Paperclip');
+  assert.equal(clean('na githubu', { source: 'GitHub' }), 'na GitHubu');
+});
+
 test('escapes regex characters and replacement patterns in terms', () => {
   assert.equal(clean('a c++ b', { source: 'c++ => C$&&' }), 'a C$&& b');
 });

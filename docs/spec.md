@@ -56,7 +56,9 @@ reuses none of its code.
 - R15. Filler words are removed (Czech and English: `ehm`, `hm`, `hmm`, `eh`, `em`, `eee`, `ééé`, `um`,
   `uh`, `er`, `erm`), on by default.
 - R16. A term list setting, one rule per line: `wrong words => Right` replaces a phrase, matched
-  case-insensitively on word boundaries; a line with a single term (`Shoptet`) fixes its capitalisation.
+  case-insensitively on word boundaries; a line with a single term (`Shoptet`) fixes its capitalisation,
+  also at the start of longer words (Czech endings) when it has 4 or more characters and a lowercase
+  letter; shorter terms and abbreviations (`PR`, `NATO`) match whole words only.
 - R17. Text is inserted at the caret of the field the dictation started in, with a space added where it
   would otherwise run into the words around it.
 
