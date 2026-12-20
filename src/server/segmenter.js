@@ -9,7 +9,7 @@ import { SAMPLE_RATE } from '../shared/pcm.js';
 export const PAUSE_SECONDS = 0.6;
 export const PREROLL_SECONDS = 0.4;
 export const MIN_SPEECH_SECONDS = 0.25;
-export const MAX_PHRASE_SECONDS = 20;
+export const MAX_PHRASE_SECONDS = 8;
 export const QUIET_SEARCH_SECONDS = 3;
 export const SPEECH_PROBABILITY = 0.5;
 export const SILENCE_PROBABILITY = 0.35;
@@ -62,6 +62,8 @@ export class PhraseSegmenter {
   /** Held audio after the VAD failed; emitted in bounded pieces. */
   #unsegmented = new Float32Array(0);
   #vadFailed = false;
+  /** Phrases cut by the length limit, in the middle of speech. @type {WeakSet<Float32Array>} */
+  #midSpeech = new WeakSet();
 
   /**
    * @param {VadStream} vad
@@ -90,6 +92,15 @@ export class PhraseSegmenter {
   /** True once the VAD has thrown; the segmenter then cuts by length only. */
   get vadFailed() {
     return this.#vadFailed;
+  }
+
+  /**
+   * True for a phrase cut by the length limit (or the VAD-failure piecing), so the speech goes on in the next phrase.
+   * False for a phrase that ended at a pause or at the flush.
+   * @param {Float32Array} phrase a phrase this segmenter returned
+   */
+  endsMidSpeech(phrase) {
+    return this.#midSpeech.has(phrase);
   }
 
   /**
@@ -159,7 +170,7 @@ export class PhraseSegmenter {
     const pieces = [];
     let held = this.#unsegmented;
     while (held.length >= this.#maxPhraseSamples) {
-      pieces.push(held.slice(0, this.#maxPhraseSamples));
+      pieces.push(this.#markMidSpeech(held.slice(0, this.#maxPhraseSamples)));
       held = held.slice(this.#maxPhraseSamples);
     }
     this.#unsegmented = held;
@@ -232,6 +243,12 @@ export class PhraseSegmenter {
     } else {
       this.#phrase = remainder;
     }
+    return this.#markMidSpeech(piece);
+  }
+
+  /** @param {Float32Array} piece */
+  #markMidSpeech(piece) {
+    this.#midSpeech.add(piece);
     return piece;
   }
 

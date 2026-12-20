@@ -38,6 +38,8 @@ export class DictationSession {
   #completion = null;
 
   #nextIndex = 0;
+  /** True when the phrase queued last was cut in the middle of speech. */
+  #previousEndedMidSpeech = false;
   #pending = 0;
   /** @type {Promise<void>[]} */
   #decodes = [];
@@ -146,11 +148,19 @@ export class DictationSession {
   /** @param {Float32Array[]} phrases */
   #queuePhrases(phrases) {
     if (this.#isClosed) return;
-    this.#decodes = [...this.#decodes, ...phrases.map((pcm) => this.#decode(pcm))];
+    const decodes = phrases.map((pcm) => {
+      const join = { continuesSpeech: this.#previousEndedMidSpeech, endsMidSpeech: this.#segmenter.endsMidSpeech(pcm) };
+      this.#previousEndedMidSpeech = join.endsMidSpeech;
+      return this.#decode(pcm, join);
+    });
+    this.#decodes = [...this.#decodes, ...decodes];
   }
 
-  /** @param {Float32Array} pcm */
-  async #decode(pcm) {
+  /**
+   * @param {Float32Array} pcm
+   * @param {{ continuesSpeech: boolean, endsMidSpeech: boolean }} join how the phrase joins its neighbours
+   */
+  async #decode(pcm, join) {
     const index = this.#nextIndex;
     this.#nextIndex += 1;
     this.#pending += 1;
@@ -159,12 +169,24 @@ export class DictationSession {
     let phrase;
     try {
       const text = await this.#deps.recognizer.transcribe(pcm, { signal: this.#abort.signal });
-      phrase = { index, text: this.#deps.textPipeline()(text) };
+      phrase = { index, text: this.#joinAcrossCuts(text, join) };
     } catch (error) {
       phrase = this.#isClosed ? null : this.#failedPhrase(index, startedAt, error);
     }
     this.#pending -= 1;
     if (phrase && !this.#isClosed) this.#finished = [...this.#finished, phrase];
+  }
+
+  /**
+   * A forced cut ends the phrase in the middle of a sentence, so the model's full stop is dropped and the
+   * next phrase starts in lower case. The lower case goes in before the text pipeline, so terms capitalise again.
+   * @param {string} text
+   * @param {{ continuesSpeech: boolean, endsMidSpeech: boolean }} join
+   */
+  #joinAcrossCuts(text, { continuesSpeech, endsMidSpeech }) {
+    const start = continuesSpeech ? text.replace(/^\s*\p{Lu}/u, (letter) => letter.toLowerCase()) : text;
+    const piped = this.#deps.textPipeline()(start);
+    return endsMidSpeech ? piped.replace(/(?<!\.)\.(\s*)$/, '') : piped;
   }
 
   /**

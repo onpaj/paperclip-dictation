@@ -23,7 +23,8 @@ reuses none of its code.
 - R2. Each transcribed phrase appears in the field within about one chunk (500 ms) of being decoded.
 - R3. No action waits longer than 20 s. `finish` returns what is ready after 20 s with `done: false`, and
   the client calls it again until `done: true`.
-- R4. A phrase is cut at 20 s of speech even without a pause, at the quietest frame of its last 3 s.
+- R4. A phrase is cut at 8 s of speech even without a pause, at the quietest frame of its last 3 s. At such a
+  cut the full stop is dropped and the next phrase starts in lower case.
 - R5. A recording stops itself after 10 minutes, or after 60 s with no speech (setting; 0 turns it off).
 - R6. One model is loaded for all users and kept in memory; it is unloaded after 15 idle minutes
   (setting). Decodes run one at a time, in arrival order.
@@ -77,3 +78,5 @@ Parakeet TDT 0.6B v3 Q8_0 through `transcribe-cpp` 0.6.0, Intel i5-6267U, macOS 
 load 0.4 to 2.5 s; 5.4 s of Czech speech in 3.0 s, 15.3 s in 8.2 s, 40.1 s in 21.4 s; about 1.15 GB RSS.
 Errors seen: names ("Shoptetu" as "vzhod tetu") and occasional endings. The model's own `vocabulary`
 option did not fix the name.
+
+Phrase limit (end-to-end, 40 s of continuous Czech speech in real time): 20 s limit gave 10.1 s from stop to finished text; 8 s limit 5.2 s (extra full stops at cuts, fixed by joining); 6 s limit with 0.4 s pause 3.1 s but "Díky" came out as "Dick". The limit is 8 s with a 0.6 s pause.

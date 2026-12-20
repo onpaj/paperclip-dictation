@@ -82,9 +82,9 @@ test('drops silence between phrases', async () => {
   assert.ok(gapEnd - gapStart > framesOf(1.5), 'about 2 s of the 3 s of silence is gone');
 });
 
-test('cuts a 25 s phrase at the quietest frame of its last 3 s', async () => {
-  const quietFrame = Math.floor((18.5 * RATE) / FRAME);
-  const { phrases, rest } = await run((frame) => (frame === quietFrame ? 0.6 : 0.9), 25);
+test('cuts a 10 s phrase at the quietest frame of its last 3 s', async () => {
+  const quietFrame = Math.floor((6.5 * RATE) / FRAME);
+  const { phrases, rest } = await run((frame) => (frame === quietFrame ? 0.6 : 0.9), 10);
 
   assert.equal(phrases.length, 1);
   assert.deepEqual(range(phrases[0]), { first: 0, last: quietFrame });
@@ -125,8 +125,8 @@ test('keeps working when the VAD throws', async () => {
   assert.ok(values.every((value, i) => i === 0 || value >= values[i - 1]), 'audio stays in order');
 });
 
-test('speech that ends just before the 20 s limit gives one phrase, not a silent second one', async () => {
-  const { phrases, rest } = await run(speechBetween(0, 19.8), 25);
+test('speech that ends just before the 8 s limit gives one phrase, not a silent second one', async () => {
+  const { phrases, rest } = await run(speechBetween(0, 7.8), 12);
 
   assert.equal(phrases.length + (await rest()).length, 1);
 });
@@ -156,4 +156,22 @@ test('vadFailed turns true after the VAD throws, and silentMs is then 0', async 
 
   assert.equal(segmenter.vadFailed, true);
   assert.equal(segmenter.silentMs, 0);
+});
+
+test('endsMidSpeech is true for a length cut and false for a pause cut and a flush', async () => {
+  const { segmenter, phrases, rest } = await run((frame) => (frame < framesOf(9.5) || frame >= framesOf(11) ? 0.9 : 0.05), 13);
+  const flushed = await rest();
+
+  assert.equal(phrases.length, 2);
+  assert.equal(segmenter.endsMidSpeech(phrases[0]), true, 'cut at the length limit');
+  assert.equal(segmenter.endsMidSpeech(phrases[1]), false, 'cut at a pause');
+  assert.equal(segmenter.endsMidSpeech(flushed[0]), false, 'flushed');
+  assert.equal(segmenter.endsMidSpeech(new Float32Array(1)), false, 'unknown phrase');
+});
+
+test('pieces cut after a VAD failure end mid speech', async () => {
+  const { segmenter, phrases } = await run(() => 0.9, 20, { failOnFeed: 2 });
+
+  assert.ok(phrases.length >= 1);
+  assert.ok(phrases.every((piece) => segmenter.endsMidSpeech(piece)));
 });

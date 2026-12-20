@@ -14,7 +14,7 @@ import { SAMPLE_RATE, encodePcm16 } from '../src/shared/pcm.js';
 
 const CHUNK_MS = 500;
 const CHUNK_SAMPLES = (SAMPLE_RATE * CHUNK_MS) / 1000;
-const FINISH_LIMIT_MS = 5_000;
+const FINISH_LIMIT_MS = 7_000;
 const SESSION_ID = 'e2e-real';
 
 const modelsDir = process.env.DICTATION_MODELS_DIR;

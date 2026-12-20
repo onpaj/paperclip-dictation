@@ -133,11 +133,11 @@ Measured on an Intel i5-6267U (macOS 12.7.6, 4 threads), without a GPU:
 | 15.3 s of Czech | 8.2 s |
 | 40.1 s of Czech | 21.4 s |
 
-The model uses about 1.15 GB of RAM. Speech is decoded phrase by phrase while you talk, so the text follows you with a short delay.
+The model uses about 1.15 GB of RAM. Speech is cut into phrases at pauses of 0.6 s, or at 8 s of continuous speech. Each phrase is decoded while you talk, so the text follows you with a short delay. When a phrase is cut in the middle of a sentence, the plugin removes the full stop at the cut and starts the next phrase in lower case, so the sentence reads as one.
 
 ### End-to-end
 
-TODO(controller): fill in after the the test host run
+40 s of continuous Czech speech fed in real time: all phrases but the last arrive while speaking; text complete 5.2 s after stop (8 s phrase limit). With natural pauses in speech the wait after stop is shorter, about half the length of the last phrase.
 
 To repeat the real-model test, put `parakeet-tdt-0.6b-v3-Q8_0.gguf` in a folder and run:
 
