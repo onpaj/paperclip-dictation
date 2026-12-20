@@ -87,6 +87,16 @@ export class ShortcutController {
   }
 
   /**
+   * Drops the held-press state without calling any callback. The app calls it
+   * on window blur so a stale keyup cannot act later.
+   */
+  reset() {
+    this.pressStartedAt = null
+  }
+
+  /**
+   * A non-repeat shortcut keydown while recording stops it in every mode (in
+   * hold mode this is the recovery from a lost keyup). Auto-repeat is ignored.
    * @param {object} event event-like: { code, repeat, ctrlKey, altKey, shiftKey, metaKey }
    * @param {{ allowStart?: boolean }} [options] allowStart: the target is a text field
    * @returns {boolean} true when handled (caller should preventDefault)
@@ -96,7 +106,9 @@ export class ShortcutController {
     if (!matchesShortcut(event, this.shortcut)) return false
     if (event.repeat) return this.isRecording || allowStart
     if (this.isRecording) {
-      if (this.mode !== 'hold') this.#stop()
+      // A fresh press while recording always stops it, in every mode. In hold
+      // mode this recovers from a lost keyup or a mic-started recording.
+      this.#stop()
       return true
     }
     if (!allowStart) return false

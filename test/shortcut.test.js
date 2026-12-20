@@ -116,3 +116,46 @@ test('setRecording keeps state in sync with the app', () => {
   controller.keydown(ev('F8'), { allowStart: false })
   assert.deepEqual(calls, ['start', 'start', 'stop'])
 })
+
+test('hold: keyup with different modifier flags still stops', () => {
+  const { controller, calls } = setup('hold', 'Ctrl+Space')
+  controller.keydown(ev('Space', { ctrlKey: true }), { allowStart: true })
+  controller.keyup(ev('Space', { ctrlKey: false }))
+  assert.deepEqual(calls, ['start', 'stop'])
+})
+
+test('hold: a lost keyup followed by another keydown stops', () => {
+  const { controller, calls } = setup('hold')
+  controller.keydown(ev('F8'), { allowStart: true })
+  controller.keydown(ev('F8'), { allowStart: true })
+  assert.deepEqual(calls, ['start', 'stop'])
+})
+
+test('hold: a mic-started recording is stopped by the shortcut', () => {
+  const { controller, calls } = setup('hold')
+  controller.setRecording(true)
+  assert.equal(controller.keydown(ev('F8'), { allowStart: false }), true)
+  assert.deepEqual(calls, ['stop'])
+})
+
+test('matches on code even when key differs (Mac Option)', () => {
+  const sc = parseShortcut('Alt+D')
+  assert.equal(matchesShortcut(ev('KeyD', { key: '∂', altKey: true }), sc), true)
+})
+
+test('auto-repeat while recording does not stop, in auto and hold', () => {
+  for (const mode of ['auto', 'hold']) {
+    const { controller, calls } = setup(mode)
+    controller.keydown(ev('F8'), { allowStart: true })
+    controller.keydown(ev('F8', { repeat: true }), { allowStart: true })
+    assert.deepEqual(calls, ['start'], mode)
+  }
+})
+
+test('reset() makes the next keyup do nothing', () => {
+  const { controller, calls } = setup('hold')
+  controller.keydown(ev('F8'), { allowStart: true })
+  controller.reset()
+  assert.equal(controller.keyup(ev('F8')), false)
+  assert.deepEqual(calls, ['start'])
+})
