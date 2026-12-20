@@ -63,7 +63,7 @@ test('emits a phrase after 0.6 s of silence, with 0.4 s preroll', async () => {
 });
 
 test('a click shorter than 0.25 s does not end a phrase', async () => {
-  const click = (frame) => (frame < 4 || (frame >= framesOf(1) && frame < framesOf(2)) ? 0.9 : 0.05);
+  const click = (frame) => (frame < 4 || (frame >= framesOf(0.4) && frame < framesOf(2)) ? 0.9 : 0.05);
   const { phrases } = await run(click, 3);
 
   assert.equal(phrases.length, 1);
@@ -123,4 +123,37 @@ test('keeps working when the VAD throws', async () => {
   );
   const values = all.flatMap((piece) => Array.from(piece));
   assert.ok(values.every((value, i) => i === 0 || value >= values[i - 1]), 'audio stays in order');
+});
+
+test('speech that ends just before the 20 s limit gives one phrase, not a silent second one', async () => {
+  const { phrases, rest } = await run(speechBetween(0, 19.8), 25);
+
+  assert.equal(phrases.length + (await rest()).length, 1);
+});
+
+test('a click followed by long silence is dropped, and later speech still gets its preroll', async () => {
+  const click = (frame) => (frame < 3 ? 0.9 : speechBetween(26, 27)(frame));
+  const { phrases, rest } = await run(click, 29);
+  const all = [...phrases, ...(await rest())];
+
+  assert.equal(all.length, 1);
+  const speechStart = framesOf(26);
+  assert.ok(range(all[0]).first >= speechStart - 14 && range(all[0]).first <= speechStart - 12);
+});
+
+test('steady noise between the two thresholds keeps counting as silence', async () => {
+  const { segmenter } = await run((frame) => (frame < framesOf(1) ? 0.9 : 0.4), 3);
+
+  assert.ok(Math.abs(segmenter.silentMs - 2000) <= 32, `silentMs is ${segmenter.silentMs}`);
+});
+
+test('vadFailed turns true after the VAD throws, and silentMs is then 0', async () => {
+  const segmenter = new PhraseSegmenter(fakeVad(() => 0.05, { failOnFeed: 3 }), { frameSamples: FRAME });
+  const audio = makeAudio(CHUNK);
+  assert.equal(segmenter.vadFailed, false);
+
+  for (let i = 0; i < 4; i += 1) await segmenter.push(audio);
+
+  assert.equal(segmenter.vadFailed, true);
+  assert.equal(segmenter.silentMs, 0);
 });

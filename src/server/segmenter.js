@@ -57,6 +57,8 @@ export class PhraseSegmenter {
   #inSpeech = false;
   #speechFrames = 0;
   #silentFrames = 0;
+  /** Frames since the last speech frame; unlike #silentFrames, steady noise does not reset it. */
+  #quietFrames = 0;
   /** Held audio after the VAD failed; emitted in bounded pieces. */
   #unsegmented = new Float32Array(0);
   #vadFailed = false;
@@ -77,9 +79,17 @@ export class PhraseSegmenter {
     this.#msPerFrame = (frameSamples / sampleRate) * MS_PER_SECOND;
   }
 
-  /** Length of the quiet run since the last frame that was not silent. */
+  /**
+   * Time since the last speech frame (probability of at least SPEECH_PROBABILITY), or since the start.
+   * Always 0 once the VAD has failed, so an auto-stop on silence is off.
+   */
   get silentMs() {
-    return this.#silentFrames * this.#msPerFrame;
+    return this.#vadFailed ? 0 : this.#quietFrames * this.#msPerFrame;
+  }
+
+  /** True once the VAD has thrown; the segmenter then cuts by length only. */
+  get vadFailed() {
+    return this.#vadFailed;
   }
 
   /**
@@ -170,6 +180,7 @@ export class PhraseSegmenter {
       const frame = { samples: this.#unscored.slice(offset, end), probability };
       offset = end;
       this.#silentFrames = probability < SILENCE_PROBABILITY ? this.#silentFrames + 1 : 0;
+      this.#quietFrames = probability < SPEECH_PROBABILITY ? this.#quietFrames + 1 : 0;
       if (!this.#inSpeech && probability >= SPEECH_PROBABILITY) this.#startPhrase();
       if (!this.#inSpeech) {
         this.#holdPreroll(frame);
@@ -192,15 +203,15 @@ export class PhraseSegmenter {
 
   /** Ends the phrase at a pause, or at the length limit. */
   #cutPhrase() {
-    const hasPaused = this.#silentFrames >= this.#pauseFrames && this.#speechFrames >= this.#minSpeechFrames;
-    if (hasPaused) {
-      const phrase = concat(this.#phrase.map((frame) => frame.samples));
-      this.#phrase = [];
-      this.#inSpeech = false;
-      return [phrase];
+    if (this.#silentFrames >= this.#pauseFrames) {
+      // Speech shorter than MIN_SPEECH_SECONDS (a click) is dropped, not decoded.
+      const phrase = this.#speechFrames >= this.#minSpeechFrames ? this.#phrase : [];
+      const pieces = phrase.length > 0 ? [concat(phrase.map((frame) => frame.samples))] : [];
+      this.#closePhrase(this.#phrase);
+      return pieces;
     }
     const pieces = [];
-    while (totalSamples(this.#phrase) >= this.#maxPhraseSamples) {
+    while (this.#inSpeech && totalSamples(this.#phrase) >= this.#maxPhraseSamples) {
       pieces.push(this.#cutAtQuietestFrame());
     }
     return pieces;
@@ -214,8 +225,22 @@ export class PhraseSegmenter {
       if (this.#phrase[i].probability <= this.#phrase[quietest].probability) quietest = i;
     }
     const piece = concat(this.#phrase.slice(0, quietest + 1).map((frame) => frame.samples));
-    this.#phrase = this.#phrase.slice(quietest + 1);
+    const remainder = this.#phrase.slice(quietest + 1);
+    this.#speechFrames = remainder.filter((frame) => frame.probability >= SPEECH_PROBABILITY).length;
+    if (this.#speechFrames === 0) {
+      this.#closePhrase(remainder);
+    } else {
+      this.#phrase = remainder;
+    }
     return piece;
+  }
+
+  /** Ends the open phrase; the end of `frames` becomes the preroll of the next one. @param {Frame[]} frames */
+  #closePhrase(frames) {
+    this.#inSpeech = false;
+    this.#phrase = [];
+    this.#preroll = [];
+    for (const frame of frames) this.#holdPreroll(frame);
   }
 
   /** Silence kept ahead of speech so a soft first syllable is not clipped. @param {Frame} frame */
