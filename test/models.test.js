@@ -193,3 +193,15 @@ test('a failed ensure() can be retried', async () => {
     assert.deepEqual(store.status, { state: 'ready', percent: 100 });
   });
 });
+
+test('ensure() after success returns the cached paths and status stays ready', async () => {
+  await withDir(async (dir) => {
+    const { fetch, calls } = makeFetch(serve());
+    const store = new ModelStore({ dir, fetch, files: makeFiles() });
+    const first = await store.ensure();
+    const again = store.ensure();
+    assert.deepEqual(store.status, { state: 'ready', percent: 100 });
+    assert.deepEqual(await again, first);
+    assert.equal(calls.length, 2);
+  });
+});

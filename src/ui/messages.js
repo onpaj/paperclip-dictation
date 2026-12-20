@@ -12,6 +12,7 @@ const MESSAGES = {
   'transcription-failed': 'Part of the recording could not be transcribed.',
   'too-long': 'Recordings stop after 10 minutes.',
   'unknown-session': 'The recording was interrupted on the server. Start again.',
+  'insert-failed': 'The text could not be put into the field. It was copied to the clipboard instead.',
 }
 
 /**

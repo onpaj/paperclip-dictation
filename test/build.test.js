@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { workerOptions } from '../build.mjs';
@@ -22,4 +22,10 @@ test('worker bundle options keep native packages external', () => {
 test('transcribe-cpp can be imported from the project root', async () => {
   const mod = await import('transcribe-cpp');
   assert.ok(mod);
+});
+
+test('the built worker still imports transcribe-cpp instead of bundling it', () => {
+  execFileSync('node', ['build.mjs'], { cwd: root, stdio: 'pipe' });
+  const worker = readFileSync(`${root}dist/worker.js`, 'utf8');
+  assert.match(worker, /from\s*["']transcribe-cpp["']|import\(\s*["']transcribe-cpp["']\s*\)|require\(\s*["']transcribe-cpp["']\s*\)/);
 });

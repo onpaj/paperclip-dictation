@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Dictation test page</title>
+  </head>
+  <body>
+    <textarea id="first" rows="3" cols="60"></textarea>
+    <textarea id="second" rows="3" cols="60"></textarea>
+    <div id="composer" class="composer">
+      <div id="editor" contenteditable="true" style="min-height: 2em; border: 1px solid #999"></div>
+      <button type="button" class="add" data-testid="issue-chat-composer-add">+</button>
+    </div>
+    <script src="/app.js"></script>
+    <script>
+      // Stub actions standing in for the plugin worker. Options come from the test.
+      window.__calls = { settings: 0, status: 0, feed: [], finish: [], cancel: [] };
+      window.__inputs = { first: 0, second: 0, editor: 0 };
+      for (const id of Object.keys(window.__inputs)) {
+        document.getElementById(id).addEventListener('input', () => {
+          window.__inputs[id] += 1;
+        });
+      }
+      const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+      const PHRASE_EVERY = 4;
+      const MAX_DELAY_MS = 300;
+
+      window.__start = (options = {}) => {
+        let finishCalls = 0;
+        const actions = {
+          settings: async () => {
+            window.__calls.settings += 1;
+            return { shortcut: 'Ctrl+Shift+Space', shortcutMode: 'auto', stopAfterSilenceSeconds: 60 };
+          },
+          status: async () => {
+            window.__calls.status += 1;
+            return options.status ?? { state: 'ready', percent: 100 };
+          },
+          feed: async ({ sessionId, seq, audio }) => {
+            window.__calls.feed.push({ sessionId, seq, bytes: audio.value.length });
+            await wait(Math.random() * MAX_DELAY_MS);
+            if (options.feedError) return { error: options.feedError };
+            const phrases = seq % PHRASE_EVERY === 0 ? [{ index: seq / PHRASE_EVERY, text: 'slovo' + seq / PHRASE_EVERY }] : [];
+            return { phrases, pending: 0, silentMs: 0 };
+          },
+          finish: async ({ sessionId, chunks }) => {
+            window.__calls.finish.push({ sessionId, chunks });
+            finishCalls += 1;
+            if (finishCalls === 1) return { phrases: [], done: false };
+            return { phrases: [{ index: Math.ceil(chunks / PHRASE_EVERY), text: 'konec' }], done: true };
+          },
+          cancel: async ({ sessionId }) => {
+            window.__calls.cancel.push({ sessionId });
+            return {};
+          },
+        };
+        window.__stop = window.DictationApp.startDictationUi({ actions, document, window });
+      };
+    </script>
+  </body>
+</html>

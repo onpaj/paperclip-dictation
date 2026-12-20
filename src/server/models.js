@@ -56,6 +56,8 @@ export class ModelStore {
   #files;
   #status = { state: 'downloading', percent: 0 };
   #running = null;
+  /** @type {{ parakeet: string, vad: string } | null} paths once a run has succeeded */
+  #ready = null;
 
   /**
    * @param {{ dir: string, fetch?: typeof globalThis.fetch, files?: { parakeet: ModelFile, vad: ModelFile } }} options
@@ -71,12 +73,22 @@ export class ModelStore {
     return { ...this.#status };
   }
 
-  /** @returns {Promise<{ parakeet: string, vad: string }>} */
+  /**
+   * Downloads and verifies the models once; after a success it returns the
+   * cached paths and the status stays `ready`.
+   * @returns {Promise<{ parakeet: string, vad: string }>}
+   */
   ensure() {
+    if (this.#ready) return Promise.resolve({ ...this.#ready });
     if (!this.#running) {
-      this.#running = this.#run().finally(() => {
-        this.#running = null;
-      });
+      this.#running = this.#run()
+        .then((paths) => {
+          this.#ready = paths;
+          return { ...paths };
+        })
+        .finally(() => {
+          this.#running = null;
+        });
     }
     return this.#running;
   }

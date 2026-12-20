@@ -12,6 +12,7 @@ const EXPECTED = {
   'too-long': 'Recordings stop after 10 minutes.',
   'unknown-session': 'The recording was interrupted on the server. Start again.',
   'bad-request': 'Dictation failed. Try again.',
+  'insert-failed': 'The text could not be put into the field. It was copied to the clipboard instead.',
 }
 
 for (const [code, text] of Object.entries(EXPECTED)) {

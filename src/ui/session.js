@@ -1,0 +1,272 @@
+// One dictation in the browser: streams microphone chunks to the worker and
+// inserts the returned phrases, in order, into the field it started in.
+import { encodePcm16 } from '../shared/pcm.js'
+import { startCapture } from './capture.js'
+import { FieldTarget } from './insert.js'
+import { messageFor } from './messages.js'
+import { createPhraseOrder } from './phrases.js'
+import { createFeedQueue } from './feed-queue.js'
+
+export const MAX_SECONDS = 600
+export const MAX_IN_FLIGHT = 2
+const CHUNK_MS = 500
+const TICK_MS = 1000
+const MS_PER_SECOND = 1000
+
+/**
+ * @typedef {import('./phrases.js').Phrase} Phrase
+ * @typedef {{ error?: string, percent?: number }} ErrorAnswer
+ * @typedef {(params: object) => Promise<any>} Action
+ * @typedef {{ feed: Action, finish: Action, cancel: Action }} Actions
+ * @typedef {'recording' | 'working' | 'idle'} SessionState
+ */
+
+export class DictationSession {
+  #actions
+  #field
+  #bubble
+  #settings
+  #now
+  #capture
+  #target
+  #clipboard
+  #onStateChange
+
+  #sessionId = globalThis.crypto.randomUUID()
+  /** @type {'new' | 'recording' | 'working' | 'ended'} */
+  #state = 'new'
+  /** @type {Promise<void> | null} */
+  #starting = null
+  /** @type {Promise<void> | null} */
+  #stopping = null
+  /** @type {{ stop(): void } | null} */
+  #recorder = null
+  #tick = null
+  #startedAt = 0
+  #level = 0
+  #pending = 0
+
+  #seq = 0
+  #feeds = createFeedQueue({ send: (chunk) => this.#send(chunk), maxInFlight: MAX_IN_FLIGHT })
+
+  #order = createPhraseOrder()
+  #hasFailedPhrase = false
+  /** @type {string[] | null} text not inserted after the field refused one */
+  #unplaced = null
+  /** @type {string | null} message code shown at a normal end */
+  #endCode = null
+
+  /**
+   * @param {{
+   *   actions: Actions,
+   *   field: HTMLElement,
+   *   bubble: ReturnType<typeof import('./bubble.js').createBubble>,
+   *   settings: { stopAfterSilenceSeconds: number },
+   *   now?: () => number,
+   *   capture?: typeof startCapture,
+   *   createTarget?: (field: HTMLElement) => { insert(text: string): boolean },
+   *   clipboard?: { writeText(text: string): Promise<void> },
+   *   onStateChange?: (state: SessionState) => void,
+   * }} options
+   */
+  constructor({
+    actions, field, bubble, settings, now = Date.now, capture = startCapture,
+    createTarget = (target) => new FieldTarget(target), clipboard = globalThis.navigator?.clipboard,
+    onStateChange = () => {},
+  }) {
+    this.#actions = actions
+    this.#field = field
+    this.#bubble = bubble
+    this.#settings = settings
+    this.#now = now
+    this.#capture = capture
+    this.#target = createTarget(field)
+    this.#clipboard = clipboard
+    this.#onStateChange = onStateChange
+  }
+
+  /** Opens the microphone and starts streaming. Errors end the session with a message. */
+  start() {
+    if (!this.#starting) this.#starting = this.#runStart()
+    return this.#starting
+  }
+
+  /** Stops recording, waits for every phrase and inserts it. */
+  stop() {
+    if (!this.#stopping) this.#stopping = this.#runStop()
+    return this.#stopping
+  }
+
+  /** Drops the recording and its pending text, and tells the server. */
+  cancel() {
+    if (!this.#close()) return
+    this.#bubble.hide()
+    this.#actions.cancel({ sessionId: this.#sessionId }).catch(() => {})
+  }
+
+  async #runStart() {
+    if (this.#state !== 'new') return
+    this.#setState('recording', 'recording')
+    this.#startedAt = this.#now()
+    this.#render()
+    this.#tick = setInterval(() => this.#render(), TICK_MS)
+    try {
+      this.#recorder = await this.#capture({
+        onChunk: (samples) => this.#onChunk(samples),
+        onLevel: (rms) => {
+          this.#level = rms
+          this.#render()
+        },
+      })
+    } catch (error) {
+      this.#fail(error?.code ?? 'capture-failed')
+      return
+    }
+    if (this.#state === 'ended') this.#stopRecorder()
+  }
+
+  /** Releases the microphone; its partial last chunk is still fed unless the session ended. */
+  #stopRecorder() {
+    const recorder = this.#recorder
+    this.#recorder = null
+    recorder?.stop()
+  }
+
+  async #runStop() {
+    if (this.#state !== 'recording') return
+    this.#setState('working', 'working')
+    await this.#starting
+    this.#stopRecorder()
+    this.#render()
+    await this.#feeds.drained()
+    if (this.#state === 'ended') return
+    await this.#finishAll()
+    if (this.#state !== 'ended') this.#end()
+  }
+
+  /** @param {Float32Array} samples */
+  #onChunk(samples) {
+    if (this.#state === 'ended') return
+    this.#feeds.push({ seq: this.#seq, value: encodePcm16(samples) })
+    this.#seq += 1
+    if (this.#state === 'recording' && this.#seq * CHUNK_MS >= MAX_SECONDS * MS_PER_SECOND) {
+      this.#endCode = 'too-long'
+      this.stop()
+    }
+  }
+
+  /** @param {{ seq: number, value: string }} chunk */
+  #send({ seq, value }) {
+    return this.#actions
+      .feed({ sessionId: this.#sessionId, seq, audio: { value } })
+      .then((answer) => this.#onFeed(answer), () => this.#fail('unreachable'))
+  }
+
+  /** @param {{ phrases: Phrase[], pending: number, silentMs: number } & ErrorAnswer} answer */
+  #onFeed(answer) {
+    if (this.#state === 'ended') return
+    if (!answer || answer.error) {
+      this.#fail(answer?.error ?? 'bad-request', answer)
+      return
+    }
+    this.#pending = answer.pending ?? 0
+    this.#accept(answer.phrases)
+    this.#render()
+    const limitMs = this.#settings.stopAfterSilenceSeconds * MS_PER_SECOND
+    if (this.#state === 'recording' && limitMs > 0 && answer.silentMs >= limitMs) this.stop()
+  }
+
+  /** Calls finish until the server says done, inserting each answer's phrases. */
+  async #finishAll() {
+    for (;;) {
+      let answer
+      try {
+        answer = await this.#actions.finish({ sessionId: this.#sessionId, chunks: this.#seq })
+      } catch {
+        this.#fail('unreachable')
+        return
+      }
+      if (this.#state === 'ended') return
+      if (!answer || answer.error) {
+        this.#fail(answer?.error ?? 'bad-request', answer)
+        return
+      }
+      this.#accept(answer.phrases)
+      if (answer.done) return
+      this.#render()
+    }
+  }
+
+  /** Inserts phrases in `index` order, holding later ones until earlier ones arrive. */
+  #accept(phrases = []) {
+    for (const phrase of this.#order.add(phrases)) {
+      if (phrase.failed) this.#hasFailedPhrase = true
+      else if (phrase.text) this.#place(phrase.text)
+    }
+  }
+
+  /** @param {string} text */
+  #place(text) {
+    if (this.#unplaced) {
+      this.#unplaced = [...this.#unplaced, text]
+      return
+    }
+    if (this.#target.insert(text)) return
+    this.#unplaced = [text]
+    this.stop()
+  }
+
+  #end() {
+    if (!this.#close()) return
+    const code = this.#unplaced ? 'insert-failed' : this.#hasFailedPhrase ? 'transcription-failed' : this.#endCode
+    this.#copyUnplaced()
+    if (code) this.#showMessage(code)
+    else this.#bubble.hide()
+  }
+
+  /** @param {string} code @param {ErrorAnswer} [detail] */
+  #fail(code, detail = {}) {
+    if (!this.#close()) return
+    this.#copyUnplaced()
+    this.#showMessage(code, detail)
+    this.#actions.cancel({ sessionId: this.#sessionId }).catch(() => {})
+  }
+
+  /** Common teardown; false when the session had already ended. */
+  #close() {
+    if (this.#state === 'ended') return false
+    this.#setState('ended', 'idle')
+    clearInterval(this.#tick)
+    this.#stopRecorder()
+    this.#feeds.close()
+    return true
+  }
+
+  /** @param {string} code @param {ErrorAnswer} [detail] */
+  #showMessage(code, detail = {}) {
+    this.#bubble.showMessage({ field: this.#field, text: messageFor(code, { percent: detail.percent }) })
+  }
+
+  #copyUnplaced() {
+    if (!this.#unplaced) return
+    const text = this.#unplaced.join(' ')
+    Promise.resolve()
+      .then(() => this.#clipboard.writeText(text))
+      .catch((error) => console.warn('Dictation: copying to the clipboard failed', error?.name))
+  }
+
+  #render() {
+    if (this.#state === 'recording') {
+      const elapsedMs = this.#now() - this.#startedAt
+      this.#bubble.showRecording({ field: this.#field, elapsedMs, level: this.#level, pending: this.#pending })
+    } else if (this.#state === 'working') {
+      this.#bubble.showWorking({ field: this.#field, pending: this.#pending })
+    }
+  }
+
+  /** @param {'recording' | 'working' | 'ended'} state @param {SessionState} reported */
+  #setState(state, reported) {
+    this.#state = state
+    this.#onStateChange(reported)
+  }
+}

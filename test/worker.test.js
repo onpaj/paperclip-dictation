@@ -1,0 +1,174 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createConfigSource, createHandlers, MAX_AUDIO_CHARS } from '../src/server/handlers.js';
+import { DEFAULTS } from '../src/server/config.js';
+import { DictationError } from '../src/shared/errors.js';
+
+const PHRASE_TEXT = 'tajny diktovany text';
+const AUDIO = 'QUJDREVGR0g='.repeat(10);
+
+function spyLogger() {
+  const calls = [];
+  const record = (level) => (message, meta) => calls.push({ level, message, meta });
+  return { calls, info: record('info'), warn: record('warn'), error: record('error'), debug: record('debug') };
+}
+
+/**
+ * A fake plugin ctx plus injected fakes for the model store and the sessions.
+ * @param {{ config?: () => Promise<object>, status?: object, sessions?: object }} [overrides]
+ */
+function setup(overrides = {}) {
+  const logger = spyLogger();
+  const ctx = { config: { get: overrides.config ?? (async () => ({})) }, logger };
+  const config = createConfigSource({ read: () => ctx.config.get(), logger });
+  const models = { status: overrides.status ?? { state: 'ready', percent: 100 } };
+  const sessionCalls = [];
+  const sessions = {
+    feed: async (params) => {
+      sessionCalls.push(['feed', params]);
+      return { phrases: [{ index: 0, text: PHRASE_TEXT }], pending: 0, silentMs: 0 };
+    },
+    finish: async (params) => {
+      sessionCalls.push(['finish', params]);
+      return { phrases: [], done: true };
+    },
+    cancel: (params) => sessionCalls.push(['cancel', params]),
+    ...overrides.sessions,
+  };
+  const handlers = createHandlers({ config, models, sessions, logger });
+  return { handlers, config, logger, sessionCalls };
+}
+
+const validFeed = (extra = {}) => ({ sessionId: 's-1', seq: 0, audio: { value: AUDIO }, ...extra });
+
+test('settings returns the client settings with defaults', async () => {
+  const { handlers } = setup();
+  assert.deepEqual(await handlers.settings({}), {
+    shortcut: DEFAULTS.shortcut,
+    shortcutMode: DEFAULTS.shortcutMode,
+    stopAfterSilenceSeconds: DEFAULTS.stopAfterSilenceSeconds,
+  });
+});
+
+test('settings reflects the saved config, refreshed on every call', async () => {
+  let saved = { shortcut: 'F8' };
+  const { handlers, config } = setup({ config: async () => saved });
+  assert.equal((await handlers.settings({})).shortcut, 'F8');
+  saved = { shortcut: 'F9', threads: 2 };
+  assert.equal((await handlers.settings({})).shortcut, 'F9');
+  assert.equal(config.current().threads, 2);
+});
+
+test('a failing config read gives defaults and is logged once', async () => {
+  const { handlers, logger } = setup({
+    config: async () => {
+      throw new Error('host down');
+    },
+  });
+  assert.equal((await handlers.settings({})).shortcut, DEFAULTS.shortcut);
+  await handlers.status({});
+  assert.equal(logger.calls.filter((call) => call.level === 'warn').length, 1);
+});
+
+test('status returns the model status', async () => {
+  const { handlers } = setup({ status: { state: 'downloading', percent: 42 } });
+  assert.deepEqual(await handlers.status({}), { state: 'downloading', percent: 42 });
+});
+
+test('feed passes valid params to the sessions and returns their answer', async () => {
+  const { handlers, sessionCalls } = setup();
+  const result = await handlers.feed(validFeed({ seq: 3 }));
+  assert.deepEqual(result, { phrases: [{ index: 0, text: PHRASE_TEXT }], pending: 0, silentMs: 0 });
+  assert.deepEqual(sessionCalls, [['feed', { sessionId: 's-1', seq: 3, audio: { value: AUDIO } }]]);
+});
+
+test('feed validates params', async () => {
+  const { handlers, sessionCalls } = setup();
+  const invalid = [
+    validFeed({ seq: -1 }),
+    validFeed({ seq: 1.5 }),
+    validFeed({ seq: '1' }),
+    validFeed({ audio: undefined }),
+    validFeed({ audio: { value: 42 } }),
+    validFeed({ audio: { value: 'A'.repeat(70 * 1024) } }),
+    validFeed({ sessionId: undefined }),
+    validFeed({ sessionId: '' }),
+    validFeed({ sessionId: 'x'.repeat(65) }),
+    null,
+  ];
+  for (const params of invalid) {
+    assert.deepEqual(await handlers.feed(params), { error: 'bad-request' }, JSON.stringify(params)?.slice(0, 80));
+  }
+  assert.equal(sessionCalls.length, 0);
+  assert.equal(MAX_AUDIO_CHARS, 64 * 1024);
+});
+
+test('finish and cancel validate params', async () => {
+  const { handlers, sessionCalls } = setup();
+  assert.deepEqual(await handlers.finish({ sessionId: 's-1', chunks: -2 }), { error: 'bad-request' });
+  assert.deepEqual(await handlers.finish({ sessionId: 's-1' }), { error: 'bad-request' });
+  assert.deepEqual(await handlers.cancel({ sessionId: 7 }), { error: 'bad-request' });
+  assert.equal(sessionCalls.length, 0);
+  assert.deepEqual(await handlers.finish({ sessionId: 's-1', chunks: 0 }), { phrases: [], done: true });
+  assert.deepEqual(await handlers.cancel({ sessionId: 's-1' }), {});
+  assert.deepEqual(sessionCalls.map(([name]) => name), ['finish', 'cancel']);
+});
+
+test('feed maps DictationError to its code', async () => {
+  const { handlers } = setup({
+    status: { state: 'downloading', percent: 37 },
+    sessions: {
+      feed: async () => {
+        throw new DictationError('model-downloading');
+      },
+    },
+  });
+  assert.deepEqual(await handlers.feed(validFeed()), { error: 'model-downloading', percent: 37 });
+});
+
+test('finish maps unknown-session without a percent', async () => {
+  const { handlers } = setup({
+    sessions: {
+      finish: async () => {
+        throw new DictationError('unknown-session');
+      },
+    },
+  });
+  assert.deepEqual(await handlers.finish({ sessionId: 's-1', chunks: 2 }), { error: 'unknown-session' });
+});
+
+test('an unexpected error is logged with its code and returned as bad-request', async () => {
+  const failure = Object.assign(new Error('native crash'), { code: 'ERR_NATIVE' });
+  const { handlers, logger } = setup({
+    sessions: {
+      feed: async () => {
+        throw failure;
+      },
+    },
+  });
+  assert.deepEqual(await handlers.feed(validFeed()), { error: 'bad-request' });
+  const errors = logger.calls.filter((call) => call.level === 'error');
+  assert.equal(errors.length, 1);
+  assert.equal(errors[0].meta.code, 'ERR_NATIVE');
+  assert.equal(errors[0].meta.message, 'native crash');
+  assert.equal(errors[0].meta.action, 'feed');
+});
+
+test('logs no audio or text', async () => {
+  const { handlers, logger } = setup({
+    sessions: {
+      finish: async () => {
+        throw new Error('finish broke');
+      },
+    },
+  });
+  await handlers.feed(validFeed());
+  await handlers.feed(validFeed({ seq: -1 }));
+  await handlers.finish({ sessionId: 's-1', chunks: 1 });
+  assert.ok(logger.calls.length > 0);
+  for (const call of logger.calls) {
+    const logged = JSON.stringify(call);
+    assert.ok(!logged.includes(PHRASE_TEXT), logged);
+    assert.ok(!logged.includes(AUDIO.slice(0, 24)), logged);
+  }
+});
