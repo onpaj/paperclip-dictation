@@ -32,6 +32,9 @@ export const DEFAULTS = Object.freeze({
   removeFillers: true,
 });
 
+/** Longest term list the settings accept; above 200 also makes Paperclip show a multi-line field. */
+export const TERMS_MAX_LENGTH = 20_000;
+
 export const LIMITS = Object.freeze({
   stopAfterSilenceSeconds: { min: 0, max: 600 },
   threads: { min: 1, max: 16 },

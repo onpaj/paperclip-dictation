@@ -1,4 +1,4 @@
-import { DEFAULTS, LANGUAGES, LIMITS, SHORTCUT_MODES } from './server/config.js';
+import { DEFAULTS, LANGUAGES, LIMITS, SHORTCUT_MODES, TERMS_MAX_LENGTH } from './server/config.js';
 
 /** @type {import('@paperclipai/plugin-sdk').PaperclipPluginManifestV1} */
 const manifest = {
@@ -70,7 +70,7 @@ const manifest = {
         type: 'string',
         title: 'Term list',
         description: 'One per line: `wrong words => Right`, or a single term to fix its capitals.',
-        format: 'textarea',
+        maxLength: TERMS_MAX_LENGTH,
         default: '',
       },
     },
