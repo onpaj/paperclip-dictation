@@ -1,4 +1,5 @@
 import { parseTerms } from './text.js';
+import { isUsableShortcut } from '../shared/shortcut-parse.js';
 
 /** @typedef {import('./text.js').Term} Term */
 /**
@@ -11,6 +12,7 @@ import { parseTerms } from './text.js';
  * @property {number} keepLoadedMinutes
  * @property {boolean} removeFillers
  * @property {Term[]} terms
+ * @property {string | null} invalidShortcut the shortcut setting that was replaced by the default, for the caller to log; null when valid or empty
  */
 
 export const SHORTCUT_MODES = ['auto', 'toggle', 'hold'];
@@ -48,15 +50,27 @@ function resolveEnum(value, allowed, fallback) {
 }
 
 /**
+ * An empty or unusable shortcut gives the default; an unusable one is also reported.
+ * @param {unknown} value
+ * @returns {{ shortcut: string, invalidShortcut: string | null }}
+ */
+function resolveShortcut(value) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  if (text === '') return { shortcut: DEFAULTS.shortcut, invalidShortcut: null };
+  if (!isUsableShortcut(text)) return { shortcut: DEFAULTS.shortcut, invalidShortcut: text };
+  return { shortcut: text, invalidShortcut: null };
+}
+
+/**
  * Turns raw plugin settings (possibly missing or partial) into a typed Config.
  * @param {unknown} raw
  * @returns {Config}
  */
 export function resolveConfig(raw) {
   const source = raw !== null && typeof raw === 'object' ? /** @type {Record<string, unknown>} */ (raw) : {};
-  const shortcut = typeof source.shortcut === 'string' ? source.shortcut.trim() : '';
+  const { shortcut, invalidShortcut } = resolveShortcut(source.shortcut);
   return {
-    shortcut: shortcut || DEFAULTS.shortcut,
+    shortcut,
     shortcutMode: resolveEnum(source.shortcutMode, SHORTCUT_MODES, DEFAULTS.shortcutMode),
     stopAfterSilenceSeconds: resolveNumber(source.stopAfterSilenceSeconds, 'stopAfterSilenceSeconds'),
     language: resolveEnum(source.language, LANGUAGES, DEFAULTS.language),
@@ -64,6 +78,7 @@ export function resolveConfig(raw) {
     keepLoadedMinutes: resolveNumber(source.keepLoadedMinutes, 'keepLoadedMinutes'),
     removeFillers: typeof source.removeFillers === 'boolean' ? source.removeFillers : DEFAULTS.removeFillers,
     terms: parseTerms(typeof source.terms === 'string' ? source.terms : ''),
+    invalidShortcut,
   };
 }
 

@@ -34,11 +34,19 @@ export const MAX_AUDIO_CHARS = 64 * 1024;
 export function createConfigSource({ read, logger }) {
   let latest = resolveConfig(undefined);
   let hasLoggedFailure = false;
+  const loggedShortcuts = new Set();
+  /** @param {Config} config */
+  const logInvalidShortcut = ({ invalidShortcut }) => {
+    if (invalidShortcut === null || loggedShortcuts.has(invalidShortcut)) return;
+    loggedShortcuts.add(invalidShortcut);
+    logger.warn('dictation shortcut setting is not a valid shortcut; using the default', { code: 'invalid-shortcut' });
+  };
   return {
     current: () => latest,
     async refresh() {
       try {
         latest = resolveConfig(await read());
+        logInvalidShortcut(latest);
       } catch (error) {
         latest = resolveConfig(undefined);
         if (!hasLoggedFailure) {

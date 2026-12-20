@@ -80,6 +80,21 @@ test('a failing config read gives defaults and is logged once', async () => {
   assert.equal(logger.calls.filter((call) => call.level === 'warn').length, 1);
 });
 
+test('an invalid shortcut gives the default and is logged once per distinct value', async () => {
+  let saved = { shortcut: 'Ctrl+Shift+' };
+  const { handlers, logger } = setup({ config: async () => saved });
+  const invalidLogs = () => logger.calls.filter((call) => call.meta?.code === 'invalid-shortcut');
+
+  assert.equal((await handlers.settings({})).shortcut, DEFAULTS.shortcut);
+  await handlers.settings({});
+  assert.equal(invalidLogs().length, 1);
+  saved = { shortcut: 'Escape' };
+  assert.equal((await handlers.settings({})).shortcut, DEFAULTS.shortcut);
+  await handlers.settings({});
+  assert.equal(invalidLogs().length, 2);
+  assert.deepEqual(invalidLogs()[0].meta, { code: 'invalid-shortcut' });
+});
+
 test('status returns the model status', async () => {
   const { handlers } = setup({ status: { state: 'downloading', percent: 42 } });
   assert.deepEqual(await handlers.status({}), { state: 'downloading', percent: 42 });

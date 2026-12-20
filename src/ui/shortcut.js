@@ -1,48 +1,11 @@
 // Pure shortcut parsing and start/stop decisions; no DOM access.
+import { parseShortcut } from '../shared/shortcut-parse.js'
 
 const DEFAULT_HOLD_MS = 400
 
-/** @typedef {{ key: string, ctrl: boolean, alt: boolean, shift: boolean, meta: boolean }} Shortcut */
+/** @typedef {import('../shared/shortcut-parse.js').Shortcut} Shortcut */
 
-const MODIFIER_ALIASES = {
-  ctrl: 'ctrl', control: 'ctrl',
-  alt: 'alt', option: 'alt',
-  shift: 'shift',
-  meta: 'meta', cmd: 'meta', command: 'meta',
-}
-
-/** @param {string} name @returns {string | null} a KeyboardEvent.code value */
-function keyNameToCode(name) {
-  if (/^[a-z]$/i.test(name)) return `Key${name.toUpperCase()}`
-  if (/^[0-9]$/.test(name)) return `Digit${name}`
-  if (/^space$/i.test(name)) return 'Space'
-  if (/^f([1-9]|1\d|2[0-4])$/i.test(name)) return name.toUpperCase()
-  if (/^[A-Za-z][A-Za-z0-9]*$/.test(name)) return name // raw KeyboardEvent.code
-  return null
-}
-
-/**
- * @param {string} text e.g. "Ctrl+Shift+Space"
- * @returns {Shortcut | null}
- */
-export function parseShortcut(text) {
-  if (typeof text !== 'string') return null
-  const parts = text.split('+').map((part) => part.trim())
-  const mods = { ctrl: false, alt: false, shift: false, meta: false }
-  let key = null
-  for (const part of parts) {
-    if (part === '') return null
-    const modifier = MODIFIER_ALIASES[part.toLowerCase()]
-    if (modifier) {
-      mods[modifier] = true
-      continue
-    }
-    if (key !== null) return null
-    key = keyNameToCode(part)
-    if (key === null) return null
-  }
-  return key === null ? null : { key, ...mods }
-}
+export { parseShortcut }
 
 /**
  * @param {{ code: string, ctrlKey: boolean, altKey: boolean, shiftKey: boolean, metaKey: boolean }} event

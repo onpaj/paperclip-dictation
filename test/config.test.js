@@ -13,6 +13,7 @@ test('defaults', () => {
     keepLoadedMinutes: 15,
     removeFillers: true,
     terms: [],
+    invalidShortcut: null,
   });
 });
 
@@ -59,6 +60,16 @@ test('keeps booleans and falls back for wrong types', () => {
   assert.equal(resolveConfig({ shortcut: 'F8' }).shortcut, 'F8');
 });
 
+test('an unparseable shortcut or a bare Escape falls back to the default and is flagged', () => {
+  for (const bad of ['Ctrl+', 'Ctrl+Shift', 'Ctrl+A+B', 'Hyper+Space', 'Escape', 'escape']) {
+    const config = resolveConfig({ shortcut: bad });
+    assert.equal(config.shortcut, 'Ctrl+Shift+Space', bad);
+    assert.equal(config.invalidShortcut, bad, bad);
+  }
+  assert.equal(resolveConfig({ shortcut: ' F8 ' }).invalidShortcut, null);
+  assert.equal(resolveConfig({ shortcut: '' }).invalidShortcut, null);
+});
+
 test('parses the term list text', () => {
   const config = resolveConfig({ terms: 'paper clip => Paperclip\nGitHub' });
   assert.deepEqual(config.terms, [
@@ -78,7 +89,8 @@ test('clientSettings exposes only what the browser needs', () => {
 test('manifest schema lists every Config key with the same defaults', () => {
   const schema = manifest.instanceConfigSchema;
   assert.equal(schema.type, 'object');
-  const defaults = { ...resolveConfig(undefined), terms: '' };
+  const { invalidShortcut, ...resolved } = resolveConfig(undefined);
+  const defaults = { ...resolved, terms: '' };
   assert.deepEqual(Object.keys(schema.properties).sort(), Object.keys(defaults).sort());
   for (const [key, prop] of Object.entries(schema.properties)) {
     assert.deepEqual(prop.default, defaults[key], key);

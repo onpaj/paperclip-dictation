@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { parseShortcut, matchesShortcut, ShortcutController } from '../src/ui/shortcut.js'
+import { parseShortcut as sharedParseShortcut } from '../src/shared/shortcut-parse.js'
 
 const ev = (code, extra = {}) => ({
   code, key: code, ctrlKey: false, altKey: false, shiftKey: false, metaKey: false, repeat: false, ...extra,
@@ -26,6 +27,10 @@ test('parses Ctrl+Shift+Space, F8, Cmd+Alt+D', () => {
   assert.deepEqual(parseShortcut('cmd+option+d'), { key: 'KeyD', ctrl: false, alt: true, shift: false, meta: true })
   assert.equal(parseShortcut('Control+7').key, 'Digit7')
   assert.equal(parseShortcut('Ctrl+Backquote').key, 'Backquote')
+})
+
+test('the UI re-exports the shared parser that the server also uses', () => {
+  assert.equal(parseShortcut, sharedParseShortcut)
 })
 
 test('returns null for "" and "Ctrl+"', () => {
