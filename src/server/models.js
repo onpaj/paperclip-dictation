@@ -41,6 +41,31 @@ export function defaultModelsDir() {
   return join(base, 'paperclip-dictation', 'models');
 }
 
+/** A download that receives no bytes for this long (headers included) is aborted. */
+export const STALL_TIMEOUT_MS = 60_000;
+
+/** @typedef {{ setTimeout: (callback: () => void, ms: number) => any, clearTimeout: (id: any) => void }} Timers */
+
+/**
+ * Aborts `abort` with a "stalled" error unless `restart()` is called within STALL_TIMEOUT_MS.
+ * @param {AbortController} abort
+ * @param {string} name file name for the error
+ * @param {Timers} timers
+ */
+function stallWatch(abort, name, timers) {
+  let timer = null;
+  const stop = () => {
+    if (timer !== null) timers.clearTimeout(timer);
+    timer = null;
+  };
+  const restart = () => {
+    stop();
+    timer = timers.setTimeout(() => abort.abort(new Error(`Download of ${name} stalled`)), STALL_TIMEOUT_MS);
+    timer?.unref?.();
+  };
+  return { restart, stop };
+}
+
 async function hasExpectedSize(path, sizeBytes) {
   try {
     return (await stat(path)).size === sizeBytes;
@@ -54,18 +79,25 @@ export class ModelStore {
   #dir;
   #fetch;
   #files;
+  #timers;
   #status = { state: 'downloading', percent: 0 };
   #running = null;
   /** @type {{ parakeet: string, vad: string } | null} paths once a run has succeeded */
   #ready = null;
 
   /**
-   * @param {{ dir: string, fetch?: typeof globalThis.fetch, files?: { parakeet: ModelFile, vad: ModelFile } }} options
+   * @param {{
+   *   dir: string,
+   *   fetch?: typeof globalThis.fetch,
+   *   files?: { parakeet: ModelFile, vad: ModelFile },
+   *   timers?: Timers,
+   * }} options
    */
-  constructor({ dir, fetch = globalThis.fetch, files = MODEL_FILES }) {
+  constructor({ dir, fetch = globalThis.fetch, files = MODEL_FILES, timers = globalThis }) {
     this.#dir = dir;
     this.#fetch = fetch;
     this.#files = files;
+    this.#timers = { setTimeout: timers.setTimeout.bind(timers), clearTimeout: timers.clearTimeout.bind(timers) };
   }
 
   /** @returns {ModelStatus} */
@@ -134,19 +166,46 @@ export class ModelStore {
   }
 
   async #download(file, partPath, onBytes) {
-    const response = await this.#fetch(file.url);
-    if (!response.ok || !response.body) {
-      throw new Error(`Download of ${file.name} failed: HTTP ${response.status}`);
+    const abort = new AbortController();
+    const stall = stallWatch(abort, file.name, this.#timers);
+    stall.restart();
+    try {
+      const response = await this.#fetch(file.url, { signal: abort.signal });
+      if (!response.ok || !response.body) {
+        await response.body?.cancel().catch(() => {});
+        throw new Error(`Download of ${file.name} failed: HTTP ${response.status}`);
+      }
+      stall.restart();
+      await this.#save(response.body, file, partPath, { abort, stall, onBytes });
+    } catch (error) {
+      throw abort.signal.aborted ? abort.signal.reason : error;
+    } finally {
+      stall.stop();
     }
+  }
+
+  /**
+   * Writes the body to `partPath` and checks its size and hash.
+   * @param {ReadableStream} body
+   * @param {ModelFile} file
+   * @param {string} partPath
+   * @param {{ abort: AbortController, stall: { restart(): void }, onBytes: (bytes: number) => void }} watch
+   */
+  async #save(body, file, partPath, { abort, stall, onBytes }) {
     const hash = createHash('sha256');
     let received = 0;
-    const source = Readable.fromWeb(response.body);
+    const source = Readable.fromWeb(body);
     source.on('data', (chunk) => {
+      stall.restart();
       hash.update(chunk);
       received += chunk.length;
+      if (received > file.sizeBytes) {
+        abort.abort(new Error(`Size mismatch for ${file.name}: more than ${file.sizeBytes} bytes`));
+        return;
+      }
       onBytes(received);
     });
-    await pipeline(source, createWriteStream(partPath));
+    await pipeline(source, createWriteStream(partPath), { signal: abort.signal });
     if (received !== file.sizeBytes) {
       throw new Error(`Size mismatch for ${file.name}: got ${received}, expected ${file.sizeBytes}`);
     }
