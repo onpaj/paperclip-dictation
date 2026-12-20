@@ -117,6 +117,22 @@ test(`the session stops itself after ${MAX_SECONDS} s of audio`, async () => {
   assert.deepEqual(fake.bubble.messages, [messageFor('too-long')]);
 });
 
+test(`after ${MAX_SECONDS} s the partial last chunk is still fed and its text inserted`, async () => {
+  const fullChunks = (MAX_SECONDS * 1000) / 500;
+  const fake = makeSession({
+    partialLastChunk: 3000,
+    finish: async ({ chunks }) => ({ phrases: [phrase(0, `konec ${chunks}`)], done: true }),
+  });
+  await fake.session.start();
+  for (let i = 0; i < fullChunks; i += 1) fake.chunk();
+  for (let i = 0; i < 5; i += 1) await settle();
+  assert.equal(fake.calls.feed.length, fullChunks + 1);
+  assert.equal(fake.calls.feed.at(-1).seq, fullChunks);
+  assert.deepEqual(fake.inserted, [`konec ${fullChunks + 1}`]);
+  assert.deepEqual(fake.calls.cancel, []);
+  assert.deepEqual(fake.bubble.messages, [messageFor('too-long')]);
+});
+
 test('a failed phrase shows transcription-failed once at the end', async () => {
   const fake = makeSession({
     feed: async ({ seq }) => ({ phrases: [{ index: seq, text: '', failed: true }], pending: 0, silentMs: 0 }),

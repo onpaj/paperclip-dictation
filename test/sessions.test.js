@@ -4,6 +4,7 @@ import {
   SessionManager,
   SESSION_IDLE_MS,
   MAX_SESSION_SECONDS,
+  MAX_SESSION_GRACE_SECONDS,
   ACTION_WAIT_MS,
 } from '../src/server/sessions.js';
 import { DictationError } from '../src/shared/errors.js';
@@ -207,16 +208,41 @@ test('drops idle sessions on sweep', async () => {
   );
 });
 
-test('throws too-long past 600 s of audio', async () => {
-  const { manager } = setup({ recognizer: fakeRecognizer({ auto: true }) });
-  const [silence] = chunksOf([[false, 0.5]]);
+async function feedFullLength(manager, silence) {
   const chunkCount = MAX_SESSION_SECONDS * 2;
-
   for (let seq = 0; seq < chunkCount; seq += 1) {
     await manager.feed({ sessionId: 's', seq, audio: silence });
   }
+  return chunkCount;
+}
 
-  await assert.rejects(manager.feed({ sessionId: 's', seq: chunkCount, audio: silence }), { code: 'too-long' });
+test('throws too-long clearly past 600 s of audio', async () => {
+  const { manager } = setup({ recognizer: fakeRecognizer({ auto: true }) });
+  const [silence] = chunksOf([[false, 0.5]]);
+  const chunkCount = await feedFullLength(manager, silence);
+  const graceChunks = MAX_SESSION_GRACE_SECONDS * 2;
+
+  for (let extra = 0; extra < graceChunks; extra += 1) {
+    await manager.feed({ sessionId: 's', seq: chunkCount + extra, audio: silence });
+  }
+
+  await assert.rejects(manager.feed({ sessionId: 's', seq: chunkCount + graceChunks, audio: silence }), {
+    code: 'too-long',
+  });
+});
+
+test('a partial last chunk just past 600 s is trimmed and the session finishes', async () => {
+  const { manager, recognizer } = setup({ recognizer: fakeRecognizer({ auto: true }) });
+  const [silence] = chunksOf([[false, 0.5]]);
+  const [partial] = chunksOf([[true, 0.25]]);
+  const chunkCount = await feedFullLength(manager, silence);
+
+  await manager.feed({ sessionId: 's', seq: chunkCount, audio: partial });
+  const done = await manager.finish({ sessionId: 's', chunks: chunkCount + 1 });
+
+  assert.equal(done.done, true);
+  const decoded = recognizer.calls.reduce((sum, call) => sum + call.pcm.length, 0);
+  assert.ok(decoded <= MAX_SESSION_SECONDS * RATE, `decoded ${decoded} samples`);
 });
 
 test('a failed decode yields an empty failed phrase and later phrases still arrive', async () => {

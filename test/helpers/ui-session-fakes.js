@@ -25,6 +25,7 @@ const okFeed = { phrases: [], pending: 0, silentMs: 0 };
  *   insert?: (text: string) => boolean,
  *   captureError?: Error,
  *   clipboardError?: Error,
+ *   partialLastChunk?: number,
  * }} [options]
  */
 export function makeSession(options = {}) {
@@ -69,6 +70,7 @@ export function makeSession(options = {}) {
       return {
         stop: () => {
           capture.stopped += 1;
+          if (options.partialLastChunk) onChunk(new Float32Array(options.partialLastChunk));
         },
       };
     },

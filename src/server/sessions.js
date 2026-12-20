@@ -2,11 +2,11 @@
  * The dictation sessions of all users, behind the worker's feed, finish and
  * cancel actions. Each action returns within ACTION_WAIT_MS.
  */
-import { DictationSession, MAX_SESSION_SECONDS } from './session.js';
+import { DictationSession, MAX_SESSION_GRACE_SECONDS, MAX_SESSION_SECONDS } from './session.js';
 import { decodePcm16 } from '../shared/pcm.js';
 import { DictationError } from '../shared/errors.js';
 
-export { MAX_SESSION_SECONDS };
+export { MAX_SESSION_GRACE_SECONDS, MAX_SESSION_SECONDS };
 export const SESSION_IDLE_MS = 60_000;
 export const ACTION_WAIT_MS = 20_000;
 /** How long a chunk with seq > 0 waits for its seq 0 to open the session (both can be in flight). */

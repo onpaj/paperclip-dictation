@@ -7,7 +7,10 @@ import { SAMPLE_RATE } from '../shared/pcm.js';
 import { DictationError } from '../shared/errors.js';
 
 export const MAX_SESSION_SECONDS = 600;
+/** Audio past the limit that is trimmed instead of refused: the browser's partial last chunk. */
+export const MAX_SESSION_GRACE_SECONDS = 1;
 const MAX_SESSION_SAMPLES = MAX_SESSION_SECONDS * SAMPLE_RATE;
+const MAX_RECEIVED_SAMPLES = (MAX_SESSION_SECONDS + MAX_SESSION_GRACE_SECONDS) * SAMPLE_RATE;
 
 /**
  * @typedef {{ index: number, text: string, failed?: true }} Phrase
@@ -70,13 +73,16 @@ export class DictationSession {
    * A `seq` already seen is ignored.
    * @param {number} seq
    * @param {Float32Array} samples
-   * @throws {DictationError} too-long past MAX_SESSION_SECONDS of audio
+   * Audio past MAX_SESSION_SECONDS, within the grace, is trimmed away.
+   * @throws {DictationError} too-long past MAX_SESSION_SECONDS + MAX_SESSION_GRACE_SECONDS of audio
    */
   async add(seq, samples) {
     if (seq < this.#nextSeq || this.#early.has(seq)) return;
-    if (this.#receivedSamples + samples.length > MAX_SESSION_SAMPLES) throw new DictationError('too-long');
-    this.#receivedSamples += samples.length;
-    this.#early.set(seq, samples);
+    const received = this.#receivedSamples + samples.length;
+    if (received > MAX_RECEIVED_SAMPLES) throw new DictationError('too-long');
+    const room = Math.max(0, MAX_SESSION_SAMPLES - this.#receivedSamples);
+    this.#receivedSamples = received;
+    this.#early.set(seq, samples.length > room ? samples.slice(0, room) : samples);
     await this.#serially(() => this.#processInOrder());
   }
 
