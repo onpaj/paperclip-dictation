@@ -42,3 +42,13 @@ test('parseTerms ignores blank lines and # comments and trims', () => {
 test('returns empty string for whitespace-only text', () => {
   assert.equal(clean('  \n '), '');
 });
+
+test('returns empty string when only a filler and punctuation remain', () => {
+  assert.equal(clean('Hmm.'), '');
+  assert.equal(clean('Ehm, '), '');
+});
+
+test('keeps fillers joined to other words by a hyphen or apostrophe', () => {
+  assert.equal(clean('uh-huh yes'), 'uh-huh yes');
+  assert.equal(clean("er's um fine"), "er's fine");
+});

@@ -8,7 +8,10 @@
 const FILLERS = ['ehm', 'hm', 'hmm', 'eh', 'em', 'eee', 'ééé', 'um', 'uh', 'er', 'erm'];
 const WORD_START = '(?<![\\p{L}\\p{N}])';
 const WORD_END = '(?![\\p{L}\\p{N}])';
-const FILLER_PATTERN = new RegExp(`${WORD_START}(?:${FILLERS.join('|')})${WORD_END},?`, 'giu');
+// A hyphen or apostrophe joins words ("uh-huh", "er's"), so it is not a boundary for fillers.
+const FILLER_START = "(?<![\\p{L}\\p{N}'\u2019-])";
+const FILLER_END = "(?![\\p{L}\\p{N}'\u2019-])";
+const FILLER_PATTERN = new RegExp(`${FILLER_START}(?:${FILLERS.join('|')})${FILLER_END},?`, 'giu');
 const LEADING_FILLER = new RegExp(`^${FILLER_PATTERN.source}`, 'iu');
 
 /** @param {string} value */
@@ -49,7 +52,8 @@ function removeFillerWords(text) {
   const trimmed = text.trim();
   const startsWithFiller = LEADING_FILLER.test(trimmed);
   const result = tidy(trimmed.replace(FILLER_PATTERN, ' '));
-  if (!startsWithFiller || result === '') return result;
+  if (!/[\p{L}\p{N}]/u.test(result)) return '';
+  if (!startsWithFiller) return result;
   return result.charAt(0).toLocaleUpperCase() + result.slice(1);
 }
 
