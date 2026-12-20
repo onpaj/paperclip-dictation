@@ -171,6 +171,28 @@ describe('dictation in Chrome', { skip }, () => {
     await page.close();
   });
 
+  test('Escape while transcribing cancels, calls the server cancel and keeps the inserted text', async () => {
+    const page = await openPage({ finishNeverDone: true });
+    await page.focus('#first');
+    await page.keyboard.press(SHORTCUT);
+    await page.waitForFunction(() => window.__calls.feed.length >= 2);
+    await page.keyboard.press(SHORTCUT);
+    await page.waitForFunction(() => window.__calls.finish.length >= 2);
+    assert.match(await bubbleText(page), /Transcribing/);
+    const inserted = await page.inputValue('#first');
+    await page.keyboard.press('Escape');
+    await page.waitForFunction(() => window.__calls.cancel.length > 0);
+    const cancelled = await calls(page);
+    await page.waitForTimeout(1000);
+    const afterwards = await calls(page);
+    assert.equal(afterwards.cancel.length, 1);
+    assert.equal(afterwards.cancel[0].sessionId, cancelled.feed[0].sessionId);
+    assert.ok(afterwards.finish.length <= cancelled.finish.length + 1, `${afterwards.finish.length} finish calls`);
+    assert.equal(await page.locator('[role="status"]').isVisible(), false);
+    assert.equal(await page.inputValue('#first'), inserted);
+    await page.close();
+  });
+
   test('a downloading model shows its percent and does not record', async () => {
     const page = await openPage({ status: { state: 'downloading', percent: 42 } });
     await page.focus('#first');
@@ -199,7 +221,8 @@ describe('dictation in Chrome', { skip }, () => {
   });
 
   test('text the field refused stays visible when the clipboard fails, until Escape', async () => {
-    const page = await openPage()
+    // The field is removed while the first feed is in flight, so slovo0 is refused too.
+    const page = await openPage({ minFeedDelayMs: 500 })
     await page.evaluate(() => {
       navigator.clipboard.writeText = () => Promise.reject(new DOMException('blocked', 'NotAllowedError'))
     })

@@ -38,7 +38,7 @@
           },
           feed: async ({ sessionId, seq, audio }) => {
             window.__calls.feed.push({ sessionId, seq, bytes: audio.value.length });
-            await wait(Math.random() * MAX_DELAY_MS);
+            await wait((options.minFeedDelayMs ?? 0) + Math.random() * MAX_DELAY_MS);
             if (options.feedError) return { error: options.feedError };
             const phrases = seq % PHRASE_EVERY === 0 ? [{ index: seq / PHRASE_EVERY, text: 'slovo' + seq / PHRASE_EVERY }] : [];
             return { phrases, pending: 0, silentMs: 0 };
@@ -46,6 +46,10 @@
           finish: async ({ sessionId, chunks }) => {
             window.__calls.finish.push({ sessionId, chunks });
             finishCalls += 1;
+            if (options.finishNeverDone) {
+              await wait(MAX_DELAY_MS);
+              return { phrases: [], done: false };
+            }
             if (finishCalls === 1) return { phrases: [], done: false };
             return { phrases: [{ index: Math.ceil(chunks / PHRASE_EVERY), text: 'konec' }], done: true };
           },

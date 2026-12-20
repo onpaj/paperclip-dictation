@@ -18,17 +18,35 @@ const isSettings = (answer) =>
   answer !== null && typeof answer === 'object' && !answer.error && typeof answer.shortcut === 'string'
 
 /**
+ * One keydown: the shortcut controller first; then Escape cancels a dictation
+ * the controller no longer tracks, such as one still transcribing after stop.
+ * @param {KeyboardEvent} event
+ * @param {{
+ *   controller: Pick<ShortcutController, 'keydown'>,
+ *   runner: Pick<DictationRunner, 'isActive' | 'cancel'>,
+ *   allowStart: boolean,
+ * }} context
+ * @returns {boolean} true when handled (the caller prevents the default)
+ */
+export function handleKeyDown(event, { controller, runner, allowStart }) {
+  if (controller.keydown(event, { allowStart })) return true
+  if (event.code !== 'Escape' || !runner.isActive) return false
+  runner.cancel()
+  return true
+}
+
+/**
  * Window listeners for the shortcut; returns a function that removes them.
  * @param {Window} window
  * @param {Document} document
  * @param {() => ShortcutController} controller the current controller (rebuilt on settings change)
- * @param {() => boolean} canStart
+ * @param {DictationRunner} runner
  */
-function listenForShortcut(window, document, controller, canStart) {
+function listenForShortcut(window, document, controller, runner) {
   /** @param {KeyboardEvent} event */
   const onKeyDown = (event) => {
-    const allowStart = canStart() && isTextField(document.activeElement)
-    if (!controller().keydown(event, { allowStart })) return
+    const allowStart = !runner.isActive && isTextField(document.activeElement)
+    if (!handleKeyDown(event, { controller: controller(), runner, allowStart })) return
     event.preventDefault()
     event.stopPropagation()
   }
@@ -98,7 +116,7 @@ export function startDictationUi({ actions, document, window }) {
     runner.begin(field, button, settings)
   }
 
-  const stopListening = listenForShortcut(window, document, () => controller, () => !runner.isActive)
+  const stopListening = listenForShortcut(window, document, () => controller, runner)
   window.addEventListener('focus', loadSettings)
   const detachButtons = attachComposerButtons(document, { onPress: onMicPress })
   loadSettings()
