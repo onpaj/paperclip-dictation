@@ -71,6 +71,8 @@ Click into a text field, press the shortcut, and speak. Text is inserted phrase 
 
 Shortcut syntax: modifiers and one key, joined with `+`. Modifiers are `Ctrl`, `Alt` (or `Option`), `Shift` and `Meta` (or `Cmd`). The key is a letter, a digit, `Space`, a function key such as `F8`, or a browser key code such as `Backquote`. Examples: `Ctrl+Shift+Space`, `Alt+D`, `F8`.
 
+The shortcut matches the physical key position (the browser's `KeyboardEvent.code`), not the letter printed on the key. On a QWERTZ keyboard, `Ctrl+Shift+Z` is the key labelled Y. A shortcut that cannot be read, or one on `Escape`, is replaced by `Ctrl+Shift+Space` and the server log notes `invalid-shortcut`.
+
 Modes:
 
 - `auto`: tap the shortcut to start, and tap again to stop. Or hold it and talk; dictation stops when you let go. A press shorter than 0.4 seconds counts as a tap.
@@ -79,7 +81,7 @@ Modes:
 
 The shortcut starts dictation only when a text field has the focus. While recording, it always stops it.
 
-Escape cancels the recording. Nothing more is inserted, and the audio on the server is dropped.
+Escape cancels the recording, also while the last phrases are still being transcribed after you stopped. Nothing more is inserted, text already inserted stays, and the audio on the server is dropped.
 
 ## Term list
 
@@ -133,11 +135,11 @@ Measured on an Intel i5-6267U (macOS 12.7.6, 4 threads), without a GPU:
 | 15.3 s of Czech | 8.2 s |
 | 40.1 s of Czech | 21.4 s |
 
-The model uses about 1.15 GB of RAM. Speech is cut into phrases at pauses of 0.6 s, or at 8 s of continuous speech. Each phrase is decoded while you talk, so the text follows you with a short delay. When a phrase is cut in the middle of a sentence, the plugin removes the full stop at the cut and starts the next phrase in lower case, so the sentence reads as one.
+The model uses about 1.15 GB of RAM. Speech is cut into phrases at pauses of 0.6 s, or at 8 s of continuous speech. Each phrase is decoded while you talk, so the text follows you with a short delay. When a phrase is cut in the middle of a sentence, the plugin removes the full stop at the cut and starts the next phrase in lower case, so the sentence reads as one. A name or a sentence that really starts there loses its capital too, unless a term in the term list restores it.
 
 ### End-to-end
 
-40 s of continuous Czech speech fed in real time: all phrases but the last arrive while speaking; text complete 5.2 s after stop (8 s phrase limit). With natural pauses in speech the wait after stop is shorter, about half the length of the last phrase.
+40 s of continuous Czech speech fed in real time: all phrases but the last arrive while speaking; text complete 4.3 s after stop (8 s phrase limit). With natural pauses in speech the wait after stop is shorter, about half the length of the last phrase.
 
 To repeat the real-model test, put `parakeet-tdt-0.6b-v3-Q8_0.gguf` in a folder and run:
 
@@ -149,7 +151,7 @@ The test feeds a 40 s recording at real-time pace and may download the Silero mo
 
 ## Credits
 
-- [Orca](https://github.com/stablyai/orca) (MIT, Lovecast Inc.): the dictation design, the phrase segmenter and the filler list.
+- [Orca](https://github.com/stablyai/orca) (MIT, Lovecast Inc.): the dictation design and the phrase segmenter (ported; see `NOTICE`).
 - [transcribe.cpp](https://github.com/handy-computer/transcribe-cpp) (MIT): the speech engine, used through the `transcribe-cpp` package.
 - Parakeet TDT 0.6B v3 by NVIDIA (CC-BY-4.0): the speech model, in GGUF form.
 - Silero VAD (MIT): detects when you speak.

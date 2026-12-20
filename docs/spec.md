@@ -81,4 +81,4 @@ load 0.4 to 2.5 s; 5.4 s of Czech speech in 3.0 s, 15.3 s in 8.2 s, 40.1 s in 21
 Errors seen: names ("Shoptetu" as "vzhod tetu") and occasional endings. The model's own `vocabulary`
 option did not fix the name.
 
-Phrase limit (end-to-end, 40 s of continuous Czech speech in real time): 20 s limit gave 10.1 s from stop to finished text; 8 s limit 5.2 s (extra full stops at cuts, fixed by joining); 6 s limit with 0.4 s pause 3.1 s but "Díky" came out as "Dick". The limit is 8 s with a 0.6 s pause.
+Phrase limit (end-to-end, 40 s of continuous Czech speech in real time): 20 s limit gave 10.1 s from stop to finished text; 8 s limit: text complete 4.3 s after stop (after joining phrases across cuts); 6 s limit with 0.4 s pause 3.1 s but "Díky" came out as "Dick". The limit is 8 s with a 0.6 s pause.
