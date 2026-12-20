@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { deferred, makeSession, settle } from './helpers/ui-session-fakes.js';
 import { CaptureError } from '../src/ui/capture.js';
 import { messageFor } from '../src/ui/messages.js';
-import { MAX_SECONDS } from '../src/ui/session.js';
+import { MAX_SECONDS, createSessionId } from '../src/ui/session.js';
 
 const phrase = (index, text) => ({ index, text });
 
@@ -197,4 +197,59 @@ test('a refused insertion stops the session and copies the remaining text', asyn
   assert.deepEqual(fake.clipboard.written, ['dva tri ctyri']);
   assert.deepEqual(fake.bubble.messages, [messageFor('insert-failed')]);
   assert.equal(fake.states.at(-1), 'idle');
+});
+
+const refusingDva = (extra = {}) => ({
+  insert: (text) => text !== 'dva',
+  feed: async ({ seq }) => ({ phrases: [phrase(seq, ['jedna', 'dva', 'tri'][seq])], pending: 0, silentMs: 0 }),
+  finish: async () => ({ phrases: [phrase(3, 'ctyri')], done: true }),
+  ...extra,
+});
+
+test('a refused insertion with a failing clipboard keeps the text visible and says so', async (t) => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const fake = makeSession(refusingDva({ clipboardError: new DOMException('no focus', 'NotAllowedError') }));
+  await fake.session.start();
+  fake.chunk();
+  fake.chunk();
+  fake.chunk();
+  for (let i = 0; i < 5; i += 1) await settle();
+  assert.deepEqual(fake.clipboard.written, []);
+  assert.deepEqual(fake.bubble.messages, []);
+  assert.deepEqual(fake.bubble.persistent, [{ text: messageFor('insert-failed-no-copy'), detail: 'dva tri ctyri' }]);
+  assert.deepEqual(warn.mock.calls[0].arguments, ['Dictation: copying to the clipboard failed', 'NotAllowedError']);
+  assert.equal(fake.states.at(-1), 'idle');
+});
+
+test('phrases still held when finish is done are inserted in index order', async () => {
+  const fake = makeSession({
+    finish: async () => ({ phrases: [phrase(3, 'tri'), phrase(1, 'jedna')], done: true }),
+  });
+  await fake.session.start();
+  await fake.session.stop();
+  assert.deepEqual(fake.inserted, ['jedna', 'tri']);
+});
+
+test('an unexpected capture error warns with its name only and shows the fallback message', async (t) => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const fake = makeSession({ captureError: Object.assign(new Error('secret detail'), { name: 'InvalidStateError' }) });
+  await fake.session.start();
+  assert.deepEqual(fake.bubble.messages, [messageFor('capture-failed')]);
+  assert.equal(warn.mock.callCount(), 1);
+  assert.ok(warn.mock.calls[0].arguments.includes('InvalidStateError'));
+  assert.ok(!JSON.stringify(warn.mock.calls[0].arguments).includes('secret detail'));
+});
+
+test('session ids are UUID-shaped and need only crypto.getRandomValues', () => {
+  let asked = 0;
+  const cryptoLike = {
+    getRandomValues: (bytes) => {
+      asked += 1;
+      return bytes.fill(171);
+    },
+  };
+  const id = createSessionId(cryptoLike);
+  assert.match(id, /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/);
+  assert.equal(asked, 1);
+  assert.notEqual(createSessionId(), createSessionId());
 });

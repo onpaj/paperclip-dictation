@@ -1,5 +1,6 @@
 // Microphone capture at 16 kHz, delivered as 500 ms chunks of float samples.
 import { SAMPLE_RATE } from '../shared/pcm.js'
+import { createResampler } from './resample.js'
 
 export const CHUNK_SAMPLES = SAMPLE_RATE / 2
 /** The level meter updates every 100 ms. */
@@ -26,11 +27,12 @@ const ERROR_NAME_TO_CODE = {
   SecurityError: 'mic-denied',
   NotFoundError: 'mic-missing',
   OverconstrainedError: 'mic-missing',
+  NotReadableError: 'mic-busy',
 }
 
-/** A microphone problem with a UI message code: mic-denied, mic-missing or insecure. */
+/** A microphone problem with a UI message code: mic-denied, mic-missing, mic-busy or insecure. */
 export class CaptureError extends Error {
-  /** @param {'mic-denied' | 'mic-missing' | 'insecure'} code */
+  /** @param {'mic-denied' | 'mic-missing' | 'mic-busy' | 'insecure'} code */
   constructor(code) {
     super(code)
     this.name = 'CaptureError'
@@ -112,6 +114,34 @@ async function createTap(context, onBlock) {
   }
 }
 
+/** @param {AudioContext | undefined} context */
+const closeQuietly = (context) => context?.close().catch(() => {})
+
+/**
+ * A context at 16 kHz when the browser can feed it the stream; otherwise one at
+ * the native rate, whose audio the caller resamples.
+ * @param {typeof AudioContext} AudioContextClass
+ * @param {MediaStream} stream
+ * @returns {{ context: AudioContext, source: MediaStreamAudioSourceNode }}
+ */
+function openContext(AudioContextClass, stream) {
+  let context
+  try {
+    context = new AudioContextClass({ sampleRate: SAMPLE_RATE })
+    if (context.sampleRate === SAMPLE_RATE) return { context, source: context.createMediaStreamSource(stream) }
+  } catch {
+    // Firefox: NotSupportedError when the stream's rate differs; fall back to the native rate.
+  }
+  closeQuietly(context)
+  const native = new AudioContextClass()
+  try {
+    return { context: native, source: native.createMediaStreamSource(stream) }
+  } catch (error) {
+    closeQuietly(native)
+    throw error
+  }
+}
+
 /**
  * Starts the microphone. `stop()` releases it and emits the partial last chunk.
  * @param {{
@@ -121,7 +151,7 @@ async function createTap(context, onBlock) {
  *   AudioContextClass?: typeof AudioContext,
  * }} options
  * @returns {Promise<{ stop(): void }>}
- * @throws {CaptureError} mic-denied, mic-missing, insecure
+ * @throws {CaptureError} mic-denied, mic-missing, mic-busy, insecure
  */
 export async function startCapture({
   onChunk,
@@ -134,12 +164,14 @@ export async function startCapture({
   let context
   let isStopped = false
   try {
-    context = new AudioContextClass({ sampleRate: SAMPLE_RATE })
+    const opened = openContext(AudioContextClass, stream)
+    context = opened.context
+    const { source } = opened
     const chunker = createChunker({ onChunk, onLevel })
-    const source = context.createMediaStreamSource(stream)
+    const resample = createResampler(context.sampleRate)
     // Blocks already queued by the audio thread can arrive after stop(): drop them.
     const tap = await createTap(context, (block) => {
-      if (!isStopped) chunker.push(block)
+      if (!isStopped) chunker.push(resample(block))
     })
     source.connect(tap)
     tap.connect(context.destination)
@@ -151,13 +183,13 @@ export async function startCapture({
         source.disconnect()
         tap.disconnect()
         stopTracks()
-        context.close().catch(() => {})
+        closeQuietly(context)
         chunker.flush()
       },
     }
   } catch (error) {
     stopTracks()
-    context?.close().catch(() => {})
+    closeQuietly(context)
     throw error
   }
 }

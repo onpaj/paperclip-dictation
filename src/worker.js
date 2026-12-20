@@ -4,6 +4,7 @@
  */
 import { definePlugin, runWorker } from '@paperclipai/plugin-sdk';
 import { createConfigSource, createHandlers } from './server/handlers.js';
+import { createModelKeeper } from './server/model-keeper.js';
 import { ModelStore, defaultModelsDir } from './server/models.js';
 import { Recognizer } from './server/recognizer.js';
 import { SessionManager } from './server/sessions.js';
@@ -35,16 +36,17 @@ function textPipelineFor(current) {
 function startServices(ctx) {
   const config = createConfigSource({ read: () => ctx.config.get(), logger: ctx.logger });
   const models = new ModelStore({ dir: defaultModelsDir() });
-  models.ensure().catch((error) => ctx.logger.error('dictation model download failed', { message: error.message }));
+  const keeper = createModelKeeper({ models, logger: ctx.logger });
+  keeper.ensure();
   const recognizer = new Recognizer({ models, config: config.current });
   const sessions = new SessionManager({ recognizer, textPipeline: textPipelineFor(config.current), logger: ctx.logger });
-  return { config, models, recognizer, sessions };
+  return { config, models, keeper, recognizer, sessions };
 }
 
 const plugin = definePlugin({
   async setup(ctx) {
-    const { config, models, recognizer, sessions } = startServices(ctx);
-    const handlers = createHandlers({ config, models, sessions, logger: ctx.logger });
+    const { config, models, keeper, recognizer, sessions } = startServices(ctx);
+    const handlers = createHandlers({ config, models, keeper, sessions, logger: ctx.logger });
     for (const [key, handle] of Object.entries(handlers)) ctx.actions.register(key, handle);
     const sweeper = setInterval(() => sessions.sweep(), SWEEP_INTERVAL_MS);
     sweeper.unref?.();

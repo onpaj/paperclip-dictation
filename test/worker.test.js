@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createConfigSource, createHandlers, MAX_AUDIO_CHARS } from '../src/server/handlers.js';
+import { createModelKeeper, MODEL_RETRY_MS } from '../src/server/model-keeper.js';
 import { DEFAULTS } from '../src/server/config.js';
 import { DictationError } from '../src/shared/errors.js';
 
@@ -21,7 +22,16 @@ function setup(overrides = {}) {
   const logger = spyLogger();
   const ctx = { config: { get: overrides.config ?? (async () => ({})) }, logger };
   const config = createConfigSource({ read: () => ctx.config.get(), logger });
-  const models = { status: overrides.status ?? { state: 'ready', percent: 100 } };
+  const ensureCalls = { count: 0 };
+  const models = {
+    status: overrides.status ?? { state: 'ready', percent: 100 },
+    ensure: async () => {
+      ensureCalls.count += 1;
+      return { parakeet: 'p', vad: 'v' };
+    },
+  };
+  const clock = { now: 0 };
+  const keeper = createModelKeeper({ models, logger, now: () => clock.now });
   const sessionCalls = [];
   const sessions = {
     feed: async (params) => {
@@ -35,8 +45,8 @@ function setup(overrides = {}) {
     cancel: (params) => sessionCalls.push(['cancel', params]),
     ...overrides.sessions,
   };
-  const handlers = createHandlers({ config, models, sessions, logger });
-  return { handlers, config, logger, sessionCalls };
+  const handlers = createHandlers({ config, models, keeper, sessions, logger });
+  return { handlers, config, logger, sessionCalls, keeper, clock, ensureCalls };
 }
 
 const validFeed = (extra = {}) => ({ sessionId: 's-1', seq: 0, audio: { value: AUDIO }, ...extra });
@@ -171,4 +181,47 @@ test('logs no audio or text', async () => {
     assert.ok(!logged.includes(PHRASE_TEXT), logged);
     assert.ok(!logged.includes(AUDIO.slice(0, 24)), logged);
   }
+});
+
+test('the model download is retried in the background once a failure is older than 60 s', async () => {
+  const fake = setup({ status: { state: 'error', percent: 10, message: 'offline' } });
+  fake.keeper.ensure();
+  assert.equal(fake.ensureCalls.count, 1);
+  fake.clock.now = MODEL_RETRY_MS;
+  await fake.handlers.status({});
+  await fake.handlers.feed(validFeed());
+  assert.equal(fake.ensureCalls.count, 1, 'not again within 60 s');
+  fake.clock.now = MODEL_RETRY_MS + 1;
+  await fake.handlers.status({});
+  assert.equal(fake.ensureCalls.count, 2);
+  await fake.handlers.status({});
+  assert.equal(fake.ensureCalls.count, 2, 'the retry restarts the clock');
+  fake.clock.now = 2 * MODEL_RETRY_MS + 2;
+  await fake.handlers.feed(validFeed());
+  assert.equal(fake.ensureCalls.count, 3);
+});
+
+test('no retry while the model is downloading or ready', async () => {
+  for (const status of [{ state: 'downloading', percent: 5 }, { state: 'ready', percent: 100 }]) {
+    const fake = setup({ status });
+    fake.clock.now = 10 * MODEL_RETRY_MS;
+    await fake.handlers.status({});
+    await fake.handlers.feed(validFeed());
+    assert.equal(fake.ensureCalls.count, 0);
+  }
+});
+
+test('a failed background download is logged without throwing', async () => {
+  const logger = spyLogger();
+  const models = {
+    status: { state: 'error', percent: 0 },
+    ensure: async () => {
+      throw new Error('Hash mismatch for p.gguf');
+    },
+  };
+  const keeper = createModelKeeper({ models, logger, now: () => 0 });
+  keeper.ensure();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(logger.calls.filter((call) => call.level === 'error').length, 1);
+  assert.equal(MODEL_RETRY_MS, 60_000);
 });

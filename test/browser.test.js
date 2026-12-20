@@ -197,4 +197,26 @@ describe('dictation in Chrome', { skip }, () => {
     assert.notEqual(restarted.feed.at(-1).sessionId, stopped.feed[0].sessionId);
     await page.close();
   });
+
+  test('text the field refused stays visible when the clipboard fails, until Escape', async () => {
+    const page = await openPage()
+    await page.evaluate(() => {
+      navigator.clipboard.writeText = () => Promise.reject(new DOMException('blocked', 'NotAllowedError'))
+    })
+    await page.focus('#first')
+    await page.keyboard.press(SHORTCUT)
+    await page.waitForFunction(() => window.__calls.feed.length >= 1)
+    await page.evaluate(() => document.querySelector('#first').remove())
+    const bubble = page.locator('[role="status"]')
+    await page.waitForFunction(() => document.querySelector('[role="status"]')?.textContent.includes('konec'))
+    const text = await bubble.textContent()
+    assert.match(text, /^The text could not be put into the field\./)
+    assert.doesNotMatch(text, /clipboard/)
+    assert.match(text, /slovo0/)
+    await page.waitForTimeout(500)
+    assert.equal(await bubble.isVisible(), true)
+    await page.keyboard.press('Escape')
+    assert.equal(await bubble.isVisible(), false)
+    await page.close()
+  })
 });

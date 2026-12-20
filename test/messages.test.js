@@ -13,6 +13,8 @@ const EXPECTED = {
   'unknown-session': 'The recording was interrupted on the server. Start again.',
   'bad-request': 'Dictation failed. Try again.',
   'insert-failed': 'The text could not be put into the field. It was copied to the clipboard instead.',
+  'insert-failed-no-copy': 'The text could not be put into the field.',
+  'mic-busy': 'The microphone is used by another app.',
 }
 
 for (const [code, text] of Object.entries(EXPECTED)) {

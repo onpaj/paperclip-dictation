@@ -12,6 +12,16 @@ const BUBBLE_STYLE = {
   boxShadow: '0 2px 8px rgba(0,0,0,0.3)',
 }
 
+const PASSIVE_STYLE = { pointerEvents: 'none', flexWrap: 'nowrap', userSelect: '' }
+const INTERACTIVE_STYLE = { pointerEvents: 'auto', flexWrap: 'wrap', userSelect: 'text' }
+const DETAIL_STYLE = {
+  display: 'block', width: '100%', order: '2', whiteSpace: 'pre-wrap', maxHeight: '160px', overflow: 'auto',
+  padding: '4px 6px', borderRadius: '4px', background: '#374151',
+}
+const CLOSE_STYLE = {
+  marginLeft: 'auto', background: 'none', border: 'none', color: 'inherit', cursor: 'pointer', font: 'inherit', padding: '0 2px',
+}
+
 /** @param {number} ms @returns {string} m:ss */
 export function formatElapsed(ms) {
   const total = Math.floor(ms / 1000)
@@ -28,6 +38,8 @@ export function createBubble(document) {
   root.setAttribute('aria-live', 'polite')
   applyStyle(root, { ...BUBBLE_STYLE, display: 'none' })
   let hideTimer = null
+  /** Removes the listeners of a persistent bubble, if one is shown. */
+  let stopDismissal = () => {}
 
   const span = (text, style = {}) => {
     const el = document.createElement('span')
@@ -47,8 +59,10 @@ export function createBubble(document) {
     applyStyle(root, { left: `${left}px`, top: `${top}px` })
   }
 
-  const render = (field, children) => {
+  const render = (field, children, isInteractive = false) => {
     clearTimeout(hideTimer)
+    stopDismissal()
+    applyStyle(root, isInteractive ? INTERACTIVE_STYLE : PASSIVE_STYLE)
     root.replaceChildren(...children)
     place(field)
   }
@@ -64,7 +78,35 @@ export function createBubble(document) {
 
   const hide = () => {
     clearTimeout(hideTimer)
+    stopDismissal()
     root.style.display = 'none'
+  }
+
+  /** Hides the bubble on Escape or a click outside it (a click inside keeps text selectable). */
+  const dismissOnEscapeOrClickOutside = () => {
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape') hide()
+    }
+    const onPointerDown = (event) => {
+      if (!root.contains(event.target)) hide()
+    }
+    document.addEventListener('keydown', onKeyDown, true)
+    document.addEventListener('mousedown', onPointerDown, true)
+    stopDismissal = () => {
+      document.removeEventListener('keydown', onKeyDown, true)
+      document.removeEventListener('mousedown', onPointerDown, true)
+      stopDismissal = () => {}
+    }
+  }
+
+  const closeButton = () => {
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.textContent = '\u00d7'
+    button.setAttribute('aria-label', 'Dismiss')
+    applyStyle(button, CLOSE_STYLE)
+    button.addEventListener('click', hide)
+    return button
   }
 
   return {
@@ -78,6 +120,11 @@ export function createBubble(document) {
     showMessage({ field, text }) {
       render(field, [span(text)])
       hideTimer = setTimeout(hide, MESSAGE_MS)
+    },
+    /** A message plus text the user may need (to copy by hand); stays until dismissed. */
+    showPersistent({ field, text, detail }) {
+      render(field, [span(text), span(detail, DETAIL_STYLE), closeButton()], true)
+      dismissOnEscapeOrClickOutside()
     },
     hide,
   }

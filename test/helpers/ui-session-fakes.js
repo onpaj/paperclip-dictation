@@ -24,12 +24,13 @@ const okFeed = { phrases: [], pending: 0, silentMs: 0 };
  *   settings?: object,
  *   insert?: (text: string) => boolean,
  *   captureError?: Error,
+ *   clipboardError?: Error,
  * }} [options]
  */
 export function makeSession(options = {}) {
   const calls = { feed: [], finish: [], cancel: [] };
   const inserted = [];
-  const bubble = { shown: [], messages: [], hidden: 0 };
+  const bubble = { shown: [], messages: [], persistent: [], hidden: 0 };
   const capture = { onChunk: null, onLevel: null, stopped: 0 };
   const clipboard = { written: [] };
   const states = [];
@@ -54,6 +55,7 @@ export function makeSession(options = {}) {
       showRecording: (state) => bubble.shown.push(['recording', state]),
       showWorking: (state) => bubble.shown.push(['working', state]),
       showMessage: ({ text }) => bubble.messages.push(text),
+      showPersistent: ({ text, detail }) => bubble.persistent.push({ text, detail }),
       hide: () => {
         bubble.hidden += 1;
       },
@@ -76,7 +78,12 @@ export function makeSession(options = {}) {
         return options.insert ? options.insert(text) : true;
       },
     }),
-    clipboard: { writeText: async (text) => clipboard.written.push(text) },
+    clipboard: {
+      writeText: async (text) => {
+        if (options.clipboardError) throw options.clipboardError
+        clipboard.written.push(text)
+      },
+    },
     onStateChange: (state) => states.push(state),
   });
   const chunk = () => capture.onChunk(new Float32Array(8000));

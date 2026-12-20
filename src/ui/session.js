@@ -1,12 +1,14 @@
 // One dictation in the browser: streams microphone chunks to the worker and
 // inserts the returned phrases, in order, into the field it started in.
 import { encodePcm16 } from '../shared/pcm.js'
-import { startCapture } from './capture.js'
+import { CaptureError, startCapture } from './capture.js'
 import { FieldTarget } from './insert.js'
-import { messageFor } from './messages.js'
+import { reportOutcome } from './outcome.js'
+import { createSessionId } from './session-id.js'
 import { createPhraseOrder } from './phrases.js'
 import { createFeedQueue } from './feed-queue.js'
 
+export { createSessionId }
 export const MAX_SECONDS = 600
 export const MAX_IN_FLIGHT = 2
 const CHUNK_MS = 500
@@ -32,7 +34,7 @@ export class DictationSession {
   #clipboard
   #onStateChange
 
-  #sessionId = globalThis.crypto.randomUUID()
+  #sessionId = createSessionId()
   /** @type {'new' | 'recording' | 'working' | 'ended'} */
   #state = 'new'
   /** @type {Promise<void> | null} */
@@ -119,7 +121,8 @@ export class DictationSession {
         },
       })
     } catch (error) {
-      this.#fail(error?.code ?? 'capture-failed')
+      if (!(error instanceof CaptureError)) console.warn('Dictation: microphone capture failed', error?.name)
+      this.#fail(error instanceof CaptureError ? error.code : 'capture-failed')
       return
     }
     if (this.#state === 'ended') this.#stopRecorder()
@@ -141,7 +144,7 @@ export class DictationSession {
     await this.#feeds.drained()
     if (this.#state === 'ended') return
     await this.#finishAll()
-    if (this.#state !== 'ended') this.#end()
+    if (this.#state !== 'ended') await this.#end()
   }
 
   /** @param {Float32Array} samples */
@@ -192,14 +195,22 @@ export class DictationSession {
         return
       }
       this.#accept(answer.phrases)
-      if (answer.done) return
+      if (answer.done) {
+        this.#placeInOrder(this.#order.drain())
+        return
+      }
       this.#render()
     }
   }
 
   /** Inserts phrases in `index` order, holding later ones until earlier ones arrive. */
   #accept(phrases = []) {
-    for (const phrase of this.#order.add(phrases)) {
+    this.#placeInOrder(this.#order.add(phrases))
+  }
+
+  /** @param {Phrase[]} phrases already in order */
+  #placeInOrder(phrases) {
+    for (const phrase of phrases) {
       if (phrase.failed) this.#hasFailedPhrase = true
       else if (phrase.text) this.#place(phrase.text)
     }
@@ -217,19 +228,23 @@ export class DictationSession {
   }
 
   #end() {
-    if (!this.#close()) return
-    const code = this.#unplaced ? 'insert-failed' : this.#hasFailedPhrase ? 'transcription-failed' : this.#endCode
-    this.#copyUnplaced()
-    if (code) this.#showMessage(code)
-    else this.#bubble.hide()
+    if (!this.#close()) return Promise.resolve()
+    return this.#report(this.#hasFailedPhrase ? 'transcription-failed' : this.#endCode)
   }
 
   /** @param {string} code @param {ErrorAnswer} [detail] */
   #fail(code, detail = {}) {
     if (!this.#close()) return
-    this.#copyUnplaced()
-    this.#showMessage(code, detail)
     this.#actions.cancel({ sessionId: this.#sessionId }).catch(() => {})
+    this.#report(code, detail)
+  }
+
+  /** @param {string | null} code @param {ErrorAnswer} [detail] */
+  #report(code, detail = {}) {
+    const { percent } = detail
+    return reportOutcome({
+      bubble: this.#bubble, field: this.#field, clipboard: this.#clipboard, unplaced: this.#unplaced, code, detail: { percent },
+    })
   }
 
   /** Common teardown; false when the session had already ended. */
@@ -240,19 +255,6 @@ export class DictationSession {
     this.#stopRecorder()
     this.#feeds.close()
     return true
-  }
-
-  /** @param {string} code @param {ErrorAnswer} [detail] */
-  #showMessage(code, detail = {}) {
-    this.#bubble.showMessage({ field: this.#field, text: messageFor(code, { percent: detail.percent }) })
-  }
-
-  #copyUnplaced() {
-    if (!this.#unplaced) return
-    const text = this.#unplaced.join(' ')
-    Promise.resolve()
-      .then(() => this.#clipboard.writeText(text))
-      .catch((error) => console.warn('Dictation: copying to the clipboard failed', error?.name))
   }
 
   #render() {

@@ -46,6 +46,7 @@ const failingDevices = (name) => ({
 for (const [name, code] of [
   ['NotAllowedError', 'mic-denied'],
   ['NotFoundError', 'mic-missing'],
+  ['NotReadableError', 'mic-busy'],
 ]) {
   test(`startCapture maps ${name} to ${code}`, async () => {
     await assert.rejects(
@@ -73,3 +74,75 @@ test('startCapture asks for mono audio with echo cancellation and noise suppress
   await assert.rejects(startCapture({ onChunk() {}, onLevel() {}, mediaDevices }));
   assert.deepEqual(constraints, { audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } });
 });
+
+/**
+ * A fake Web Audio context. `rateFor(options)` picks the context's rate;
+ * `sourceError` makes createMediaStreamSource throw for a 16 kHz context.
+ */
+function fakeAudio({ rateFor, sourceError }) {
+  const contexts = []
+  class FakeContext {
+    constructor(options = {}) {
+      this.options = options
+      this.sampleRate = rateFor(options)
+      this.isClosed = false
+      this.audioWorklet = { addModule: async () => { throw new Error('no worklet here') } }
+      this.destination = {}
+      contexts.push(this)
+    }
+    createMediaStreamSource() {
+      if (sourceError && this.sampleRate === 16000) throw new DOMException('rate mismatch', 'NotSupportedError')
+      return { connect() {}, disconnect() {} }
+    }
+    createScriptProcessor() {
+      this.processor = { connect() {}, disconnect() {} }
+      return this.processor
+    }
+    async resume() {}
+    async close() {
+      this.isClosed = true
+    }
+  }
+  const mediaDevices = { getUserMedia: async () => ({ getTracks: () => [{ stop() {} }] }) }
+  return { FakeContext, contexts, mediaDevices }
+}
+
+/** Pushes one second of audio at the context's rate through the fallback processor. */
+function playOneSecond(context) {
+  const block = new Float32Array(4096).fill(0.25)
+  for (let sent = 0; sent < context.sampleRate; sent += block.length) {
+    context.processor.onaudioprocess({ inputBuffer: { getChannelData: () => block } })
+  }
+}
+
+for (const [name, audio] of [
+  ['runs at another rate', { rateFor: (options) => (options.sampleRate ? 44100 : 48000) }],
+  ['cannot take the stream at 16 kHz', { rateFor: (options) => options.sampleRate ?? 48000, sourceError: true }],
+]) {
+  test(`a 16 kHz context that ${name} is replaced by a native one, resampled to 16 kHz`, async () => {
+    const fake = fakeAudio(audio)
+    const chunks = []
+    const capture = await startCapture({
+      onChunk: (chunk) => chunks.push(chunk.length),
+      onLevel() {},
+      mediaDevices: fake.mediaDevices,
+      AudioContextClass: fake.FakeContext,
+    })
+    assert.equal(fake.contexts.length, 2)
+    assert.equal(fake.contexts[0].isClosed, true)
+    assert.deepEqual(fake.contexts[1].options, {})
+    playOneSecond(fake.contexts[1])
+    capture.stop()
+    const total = chunks.reduce((sum, length) => sum + length, 0)
+    assert.equal(chunks[0], CHUNK_SAMPLES)
+    assert.ok(Math.abs(total - 16000) < 1400, `got ${total} samples for 1 s`)
+  })
+}
+
+test('a 16 kHz context that works is used as it is', async () => {
+  const fake = fakeAudio({ rateFor: (options) => options.sampleRate ?? 48000 })
+  const capture = await startCapture({ onChunk() {}, onLevel() {}, mediaDevices: fake.mediaDevices, AudioContextClass: fake.FakeContext })
+  assert.equal(fake.contexts.length, 1)
+  assert.deepEqual(fake.contexts[0].options, { sampleRate: 16000 })
+  capture.stop()
+})

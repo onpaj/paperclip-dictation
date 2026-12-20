@@ -20,6 +20,7 @@ export const MAX_AUDIO_CHARS = 64 * 1024;
  * @typedef {object} HandlerDeps
  * @property {ConfigSource} config
  * @property {{ readonly status: import('./models.js').ModelStatus }} models
+ * @property {{ retryIfFailed(): void }} keeper restarts a failed model download
  * @property {Pick<import('./sessions.js').SessionManager, 'feed' | 'finish' | 'cancel'>} sessions
  * @property {Logger} logger
  */
@@ -74,7 +75,7 @@ const BAD_REQUEST = Object.freeze({ error: 'bad-request' });
  * @param {HandlerDeps} deps
  * @returns {Record<'settings' | 'status' | 'feed' | 'finish' | 'cancel', (params: unknown) => Promise<object>>}
  */
-export function createHandlers({ config, models, sessions, logger }) {
+export function createHandlers({ config, models, keeper, sessions, logger }) {
   /** @param {string} action @param {unknown} error */
   const toAnswer = (action, error) => {
     if (isDictationError(error)) {
@@ -107,8 +108,14 @@ export function createHandlers({ config, models, sessions, logger }) {
 
   return {
     settings: handler('settings', () => clientSettings(config.current())),
-    status: handler('status', () => models.status),
-    feed: handler('feed', (params) => sessions.feed(params)),
+    status: handler('status', () => {
+      keeper.retryIfFailed();
+      return models.status;
+    }),
+    feed: handler('feed', (params) => {
+      keeper.retryIfFailed();
+      return sessions.feed(params);
+    }),
     finish: handler('finish', (params) => sessions.finish(params)),
     cancel: handler('cancel', (params) => {
       sessions.cancel(params);
