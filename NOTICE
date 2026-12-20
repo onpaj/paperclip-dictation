@@ -4,7 +4,7 @@ Copyright (c) 2026 paperclip-dictation contributors
 This project follows the dictation design of Orca (https://github.com/stablyai/orca)
 and will port the following files from it. They stay under Orca's MIT licence:
 
-  - the phrase segmenter (ported in Task 2)
+  - src/server/segmenter.js, ported from src/main/speech/stt-vad-pause-segmenter.ts
   - the filler-word list and filler removal (ported in Task 5)
 
 Orca
