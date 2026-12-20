@@ -1,0 +1,25 @@
+{
+  "name": "paperclip-dictation",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "description": "Voice dictation for Paperclip",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test/*.test.js"
+  },
+  "paperclipPlugin": {
+    "manifest": "./dist/manifest.js",
+    "worker": "./dist/worker.js",
+    "ui": "./dist/ui"
+  },
+  "dependencies": {
+    "@paperclipai/plugin-sdk": "2026.1214.0",
+    "transcribe-cpp": "0.6.0"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "playwright-core": "^1.64.0"
+  }
+}
