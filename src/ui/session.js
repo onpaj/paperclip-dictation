@@ -158,11 +158,22 @@ export class DictationSession {
     }
   }
 
-  /** @param {{ seq: number, value: string }} chunk */
+  /** @param {{ seq: number, value: string }} chunk never rejects: the feed queue needs that */
   #send({ seq, value }) {
     return this.#actions
       .feed({ sessionId: this.#sessionId, seq, audio: { value } })
       .then((answer) => this.#onFeed(answer), () => this.#fail('unreachable'))
+      .catch((error) => this.#failAfterFeed(error))
+  }
+
+  /** Ends the session after an error while handling a feed answer. @param {unknown} error */
+  #failAfterFeed(error) {
+    console.warn('Dictation: a feed answer could not be handled', error?.name)
+    try {
+      this.#fail('bad-request')
+    } catch {
+      // Showing the message failed too; the session is closed either way.
+    }
   }
 
   /** @param {{ phrases: Phrase[], pending: number, silentMs: number } & ErrorAnswer} answer */

@@ -256,6 +256,30 @@ test('an unexpected capture error warns with its name only and shows the fallbac
   assert.ok(!JSON.stringify(warn.mock.calls[0].arguments).includes('secret detail'));
 });
 
+test('an error while handling a feed answer ends the session with a message, not an unhandled rejection', async (t) => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const unhandled = [];
+  const onUnhandled = (reason) => unhandled.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  t.after(() => process.off('unhandledRejection', onUnhandled));
+  const fake = makeSession({
+    insert: () => {
+      throw new TypeError('field is gone');
+    },
+    feed: async ({ seq }) => ({ phrases: [phrase(seq, 'text')], pending: 0, silentMs: 0 }),
+  });
+  await fake.session.start();
+  fake.chunk();
+  for (let i = 0; i < 5; i += 1) await settle();
+
+  assert.deepEqual(unhandled, []);
+  assert.deepEqual(fake.bubble.messages, [messageFor('bad-request')]);
+  assert.equal(fake.capture.stopped, 1);
+  assert.equal(fake.calls.cancel.length, 1);
+  assert.equal(fake.states.at(-1), 'idle');
+  assert.deepEqual(warn.mock.calls[0].arguments, ['Dictation: a feed answer could not be handled', 'TypeError']);
+});
+
 test('session ids are UUID-shaped and need only crypto.getRandomValues', () => {
   let asked = 0;
   const cryptoLike = {
