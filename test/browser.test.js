@@ -11,6 +11,7 @@ const CHROME_PATH = '/Applications/Google Chrome.app';
 const WAV = fileURLToPath(new URL('./fixtures/cs-short.wav', import.meta.url));
 const PAGE = fileURLToPath(new URL('./fixtures/page.html', import.meta.url));
 const APP = fileURLToPath(new URL('../src/ui/app.js', import.meta.url));
+const LEXICAL = fileURLToPath(new URL('./fixtures/lexical-editor.js', import.meta.url));
 const SHORTCUT = 'Control+Shift+Space';
 const RECORD_MS = 3000;
 const PHRASE_EVERY = 4;
@@ -19,14 +20,14 @@ const PHRASE_EVERY = 4;
 const hasChrome = existsSync(CHROME_PATH) || existsSync('/usr/bin/google-chrome') || existsSync('/opt/google/chrome/chrome');
 const skip = hasChrome ? false : 'Google Chrome is not installed; the browser test needs it (channel "chrome").';
 
-async function bundleApp() {
+async function bundle(entry, globalName) {
   const result = await build({
-    entryPoints: [APP],
+    entryPoints: [entry],
     bundle: true,
     write: false,
     platform: 'browser',
     format: 'iife',
-    globalName: 'DictationApp',
+    globalName,
   });
   return result.outputFiles[0].text;
 }
@@ -57,7 +58,8 @@ describe('dictation in Chrome', { skip }, () => {
   before(async () => {
     const files = {
       '/': { type: 'text/html', body: readFileSync(PAGE) },
-      '/app.js': { type: 'text/javascript', body: await bundleApp() },
+      '/app.js': { type: 'text/javascript', body: await bundle(APP, 'DictationApp') },
+      '/lexical.js': { type: 'text/javascript', body: await bundle(LEXICAL, 'LexicalEditor') },
     };
     server = await serve(files);
     baseUrl = `http://127.0.0.1:${server.address().port}/`;
@@ -126,6 +128,22 @@ describe('dictation in Chrome', { skip }, () => {
     assert.equal(await page.getAttribute('[data-dictation-mic]', 'data-state'), 'idle');
     await page.close();
   });
+
+  for (const typed of ['', 'Ahoj']) {
+    test(`phrases follow each other in a Lexical editor like Paperclip's composer (typed "${typed}")`, async () => {
+      const page = await openPage();
+      await page.click('#rich');
+      await page.keyboard.type(typed);
+      await page.keyboard.press(SHORTCUT);
+      await page.waitForTimeout(RECORD_MS);
+      await page.keyboard.press(SHORTCUT);
+      await page.waitForFunction(() => window.__richText().includes('konec'));
+      const { feed } = await calls(page);
+      const expected = [typed, expectedText(feed.length)].filter(Boolean).join(' ');
+      assert.equal(await page.evaluate(() => window.__richText()), expected);
+      await page.close();
+    });
+  }
 
   test('text keeps going to the starting field after focus moves', async () => {
     const page = await openPage();

@@ -11,11 +11,13 @@
       <div id="editor" contenteditable="true" style="min-height: 2em; border: 1px solid #999"></div>
       <button type="button" class="add" data-testid="issue-chat-composer-add">+</button>
     </div>
+    <div id="rich" contenteditable="true" style="min-height: 2em; border: 1px solid #999"></div>
     <script src="/app.js"></script>
+    <script src="/lexical.js"></script>
     <script>
       // Stub actions standing in for the plugin worker. Options come from the test.
       window.__calls = { settings: 0, status: 0, feed: [], finish: [], cancel: [] };
-      window.__inputs = { first: 0, second: 0, editor: 0 };
+      window.__inputs = { first: 0, second: 0, editor: 0, rich: 0 };
       for (const id of Object.keys(window.__inputs)) {
         document.getElementById(id).addEventListener('input', () => {
           window.__inputs[id] += 1;

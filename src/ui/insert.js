@@ -29,15 +29,60 @@ export function isTextField(node) {
 /** @param {Element} field */
 const isFormControl = (field) => field.tagName === 'TEXTAREA' || field.tagName === 'INPUT'
 
+/**
+ * Where a character offset into a field's text is in the DOM, as a collapsed range.
+ * An offset at the end of one text node stays there rather than moving into the next block.
+ * @param {HTMLElement} field
+ * @param {number} offset characters from the start of the field's text
+ * @returns {Range}
+ */
+function rangeAtOffset(field, offset) {
+  const doc = field.ownerDocument
+  const range = doc.createRange()
+  const walker = doc.createTreeWalker(field, 4 /* NodeFilter.SHOW_TEXT */)
+  let remaining = offset
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const length = /** @type {Text} */ (node).data.length
+    if (remaining <= length) {
+      range.setStart(node, remaining)
+      range.collapse(true)
+      return range
+    }
+    remaining -= length
+  }
+  range.selectNodeContents(field)
+  range.collapse(false)
+  return range
+}
+
+/**
+ * The field's text before and after a point.
+ * @param {HTMLElement} field
+ * @param {Range} point collapsed range inside the field
+ */
+function textAround(field, point) {
+  const doc = field.ownerDocument
+  const head = doc.createRange()
+  head.selectNodeContents(field)
+  head.setEnd(point.startContainer, point.startOffset)
+  const tail = doc.createRange()
+  tail.selectNodeContents(field)
+  tail.setStart(point.startContainer, point.startOffset)
+  return { head: head.toString(), tail: tail.toString() }
+}
+
 export class FieldTarget {
   /** @param {HTMLElement} field */
   constructor(field) {
     this.field = field
+    // A character offset, not a DOM range: rich editors such as Lexical (Paperclip's composer)
+    // move the caret and rebuild their text nodes after an insertion has returned, so a range
+    // kept from then points to where the phrase started, and the next phrase lands before it.
     if (isFormControl(field)) {
       const control = /** @type {HTMLInputElement | HTMLTextAreaElement} */ (field)
       this.offset = control.selectionEnd ?? control.value.length
     } else {
-      this.range = this.#initialRange()
+      this.offset = textAround(field, this.#initialRange()).head.length
     }
   }
 
@@ -84,28 +129,19 @@ export class FieldTarget {
     return range
   }
 
-  #textAround() {
-    const doc = this.field.ownerDocument
-    const head = doc.createRange()
-    head.selectNodeContents(this.field)
-    head.setEnd(this.range.startContainer, this.range.startOffset)
-    const tail = doc.createRange()
-    tail.selectNodeContents(this.field)
-    tail.setStart(this.range.endContainer, this.range.endOffset)
-    return { before: head.toString().slice(-1), after: tail.toString().slice(0, 1) }
-  }
-
   #insertIntoEditable(text) {
     const doc = this.field.ownerDocument
     const previouslyFocused = doc.activeElement
-    const { before, after } = this.#textAround()
+    const point = rangeAtOffset(this.field, this.offset)
+    const { head, tail } = textAround(this.field, point)
+    const spaced = withSpacing(text, head.slice(-1), tail.slice(0, 1))
     this.field.focus()
     if (!this.field.contains(doc.activeElement)) return false
     const selection = doc.getSelection()
     selection?.removeAllRanges()
-    selection?.addRange(this.range)
-    const isInserted = doc.execCommand('insertText', false, withSpacing(text, before, after))
-    if (selection && selection.rangeCount > 0) this.range = selection.getRangeAt(0).cloneRange()
+    selection?.addRange(point)
+    const isInserted = doc.execCommand('insertText', false, spaced)
+    if (isInserted) this.offset = head.length + spaced.length
     const shouldRestoreFocus = previouslyFocused && previouslyFocused !== this.field && previouslyFocused.isConnected
     if (shouldRestoreFocus && typeof previouslyFocused.focus === 'function') previouslyFocused.focus()
     return isInserted
